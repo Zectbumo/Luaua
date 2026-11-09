@@ -704,7 +704,7 @@ bb_0 (entry):
   %4 = SETLIST 1, -1, %2, %3
   %5 = ADD R0, %1[0]                                         ; uses: %6
   %6 = ADD %5, %1[1]                                         ; uses: %9
-  %7 = LOADK K0 (1)                                          ; uses: %8
+  %7 = LOADK K0 (0)                                          ; uses: %8
   %8 = GETTABLE %2, %7                                       ; uses: %9
   %9 = ADD %6, %8                                            ; uses: %11
   %10 = GETVARARGS R5, -1                                    ; uses: %11

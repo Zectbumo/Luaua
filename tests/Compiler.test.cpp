@@ -43,7 +43,7 @@ LUAU_FASTFLAG(LuauCompileNoFoldVectorEqW)
 LUAU_FASTFLAG(LuauCompileReuseLocalRegs)
 LUAU_FASTFLAG(LuauCompileTableBuiltinsCreateClear)
 LUAU_FASTFLAG(LuauCompileReuseLowersLimit)
-LUAU_FASTFLAG(DebugLuauWhileLocalSyntax)
+LUAU_FASTFLAG(LuauExperimentalWhileLocalSyntax)
 
 using namespace Luau;
 
@@ -7095,7 +7095,7 @@ return t
                    2
                ),
         R"(
-NEWTABLE R0 0 8
+NEWTABLE R0 0 0
 RETURN R0 1
 )"
     );
@@ -9519,7 +9519,6 @@ LOADN R2 0
 ADDK R2 R2 K2 [1]
 ADDK R2 R2 K3 [2]
 ADDK R2 R2 K4 [3]
-ADDK R2 R2 K5 [4]
 RETURN R2 1
 )"
     );
@@ -9545,13 +9544,11 @@ DUPCLOSURE R0 K0 ['accum']
 LOADN R2 0
 ADDK R2 R2 K1 [1]
 ADDK R2 R2 K2 [2]
-ADDK R2 R2 K3 [3]
 LOADN R3 0
 ADDK R3 R3 K1 [1]
 ADDK R3 R3 K2 [2]
 ADDK R3 R3 K3 [3]
 ADDK R3 R3 K4 [4]
-ADDK R3 R3 K5 [5]
 ADD R1 R2 R3
 RETURN R1 1
 )"
@@ -15281,7 +15278,7 @@ RETURN R0 1
 
 TEST_CASE("WhileLocal")
 {
-    ScopedFastFlag sff{FFlag::DebugLuauWhileLocalSyntax, true};
+    ScopedFastFlag sff{FFlag::LuauExperimentalWhileLocalSyntax, true};
 
     CHECK_EQ(
         "\n" + compileFunction0(R"(
@@ -15304,7 +15301,7 @@ L1: RETURN R0 0
 
 TEST_CASE("WhileLocalConstantFalse")
 {
-    ScopedFastFlag sff{FFlag::DebugLuauWhileLocalSyntax, true};
+    ScopedFastFlag sff{FFlag::LuauExperimentalWhileLocalSyntax, true};
 
     // A constant-false condition means the body never runs, so nothing is emitted for the loop.
     CHECK_EQ(
@@ -15321,7 +15318,7 @@ RETURN R0 0
 
 TEST_CASE("WhileConst")
 {
-    ScopedFastFlag sff{FFlag::DebugLuauWhileLocalSyntax, true};
+    ScopedFastFlag sff{FFlag::LuauExperimentalWhileLocalSyntax, true};
 
     // `while const` should be identical to `while local`
     CHECK_EQ(
@@ -15533,7 +15530,7 @@ TEST_CASE("LocalRegisterReuseUnrolledLocals")
         "\n" + compileFunction(
                    R"(
 local a, x = ...
-for i = 1, 2 do
+for i = 0, 2 do
     local b = a
     local _ = b
     local c = x + 0

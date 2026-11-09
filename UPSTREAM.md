@@ -1,10 +1,10 @@
 # Upstream provenance
 
-Luaua is forked from the official Luau `0.745` release.
+Luaua is forked from the official Luau `0.746` release.
 
 - Upstream repository: <https://github.com/luau-lang/luau.git>
-- Upstream tag: `0.745`
-- Upstream commit: `2a3d8937c19c8fd9f7b72b6ec9068c62760e6588`
+- Upstream tag: `0.746`
+- Upstream commit: `12a6ba75883272c79b66b59815efef4c574196f6`
 - Luaua development branch: `luaua-zero-base`
 
 The fork intentionally changes every Lua-visible sequence position to be
