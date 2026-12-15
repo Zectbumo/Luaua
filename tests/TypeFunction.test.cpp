@@ -16,6 +16,7 @@ LUAU_FASTFLAG(DebugLuauForceOldSolver)
 LUAU_DYNAMIC_FASTINT(LuauTypeFamilyApplicationCartesianProductLimit)
 LUAU_FASTFLAG(DebugLuauAssertOnForcedConstraint)
 LUAU_FASTFLAG(LuauReduceTypeFunctionToSyntheticError)
+LUAU_FASTFLAG(LuauInfiniteTypeFinderSaturatesArguments)
 
 struct TypeFunctionFixture : Fixture
 {
@@ -1064,8 +1065,6 @@ TEST_CASE_FIXTURE(BuiltinsFixture, "cyclic_metatable_should_not_crash_index")
 
 TEST_CASE_FIXTURE(BuiltinsFixture, "index_type_function_works_w_generic_types")
 {
-    DOES_NOT_PASS_WITH_EXACT_TABLES();
-
     if (FFlag::DebugLuauForceOldSolver)
         return;
 
@@ -1420,8 +1419,6 @@ TEST_CASE_FIXTURE(Fixture, "fuzz_len_type_function_follow")
 
 TEST_CASE_FIXTURE(BuiltinsFixture, "setmetatable_type_function_assigns_correct_metatable")
 {
-    DOES_NOT_PASS_WITH_EXACT_TABLES();
-
     if (FFlag::DebugLuauForceOldSolver)
         return;
 
@@ -1440,8 +1437,6 @@ TEST_CASE_FIXTURE(BuiltinsFixture, "setmetatable_type_function_assigns_correct_m
 
 TEST_CASE_FIXTURE(BuiltinsFixture, "setmetatable_type_function_assigns_correct_metatable_2")
 {
-    DOES_NOT_PASS_WITH_EXACT_TABLES();
-
     if (FFlag::DebugLuauForceOldSolver)
         return;
 
@@ -1466,8 +1461,6 @@ TEST_CASE_FIXTURE(BuiltinsFixture, "setmetatable_type_function_assigns_correct_m
 
 TEST_CASE_FIXTURE(BuiltinsFixture, "setmetatable_type_function_errors_on_metatable_with_metatable_metamethod")
 {
-    DOES_NOT_PASS_WITH_EXACT_TABLES();
-
     if (FFlag::DebugLuauForceOldSolver)
         return;
 
@@ -1950,22 +1943,22 @@ TEST_CASE_FIXTURE(Fixture, "recursive_restraint_violation4")
 
 TEST_CASE_FIXTURE(Fixture, "recursive_restraint_violation_with_defaults")
 {
+    DOES_NOT_PASS_OLD_SOLVER_GUARD();
+
+    ScopedFastFlag _{FFlag::LuauInfiniteTypeFinderSaturatesArguments, true};
+
     // This is a fairly benign example, but the RFC claims it should be disallowed.
     // See: https://github.com/luau-lang/luau/pull/68.
-    CheckResult result = check(R"(
+    //
+    // That being said, it's incidentally not hard to support doing this, so we can
+    // just allow it.
+    LUAU_REQUIRE_NO_ERRORS(check(R"(
         type B<T = number> = { B<number> }
-    )");
-
-    LUAU_REQUIRE_ERROR_COUNT(1, result);
-    CHECK(get<RecursiveRestraintViolation>(result.errors[0]));
-    // Also check the location (marking the entire alias is bad).
-    CHECK_EQ(Location{{1, 31}, {1, 40}}, result.errors[0].location);
+    )"));
 }
 
 TEST_CASE_FIXTURE(Fixture, "cli_184124_recursive_restraint_violation_from_devforum")
 {
-    DOES_NOT_PASS_WITH_EXACT_TABLES();
-
     LUAU_REQUIRE_NO_ERRORS(check(R"(
         type TypeA<A... = ()> = { Func: (self: TypeA<A...>, func: (A...) -> ()) -> () }
         type TypeB<A = any> = { Value: TypeA<TypeB<A>> }

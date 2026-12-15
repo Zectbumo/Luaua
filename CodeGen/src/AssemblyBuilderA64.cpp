@@ -7,6 +7,8 @@
 #include <stdarg.h>
 #include <stdio.h>
 
+LUAU_FASTFLAGVARIABLE(LuauCodegenA64AlignTValue)
+
 namespace Luau
 {
 namespace CodeGen
@@ -703,9 +705,9 @@ void AssemblyBuilderA64::tbnz(RegisterA64 src, uint8_t bit, Label& label)
     placeBTR("tbnz", "tbz", label, 0b011011'1, src, bit);
 }
 
-void AssemblyBuilderA64::adr(RegisterA64 dst, const void* ptr, size_t size)
+void AssemblyBuilderA64::adr(RegisterA64 dst, const void* ptr, size_t size, size_t align)
 {
-    size_t pos = allocateData(size, 4);
+    size_t pos = allocateData(size, FFlag::LuauCodegenA64AlignTValue ? align : 4);
     uint32_t location = getCodeSize();
 
     memcpy(&data[pos], ptr, size);
@@ -827,6 +829,13 @@ void AssemblyBuilderA64::faddp(RegisterA64 dst, RegisterA64 src)
     CODEGEN_ASSERT(dst.kind == src.kind);
 
     placeR1("faddp", dst, src, 0b011'11110'0'0'11000'01101'10 | ((dst.kind == KindA64::d) << 12));
+}
+
+void AssemblyBuilderA64::faddp(RegisterA64 dst, RegisterA64 src1, RegisterA64 src2)
+{
+    CODEGEN_ASSERT(dst.kind == KindA64::q && src1.kind == KindA64::q && src2.kind == KindA64::q);
+
+    placeVR("faddp", dst, src1, src2, 0b1'01110'0'0'1, 0b11010'1);
 }
 
 void AssemblyBuilderA64::fmla(RegisterA64 dst, RegisterA64 src1, RegisterA64 src2)

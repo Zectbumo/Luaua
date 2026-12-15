@@ -9,10 +9,9 @@
 #include <vector>
 #include <math.h>
 
-LUAU_FASTFLAG(LuauIntegerType2)
 LUAU_FASTFLAG(LuauExperimentalIfLocalSyntax)
-LUAU_FASTFLAGVARIABLE(LuauCompileNoFoldVectorEqW)
-LUAU_FASTFLAGVARIABLE(LuauCompileTableFoldFix)
+LUAU_FASTFLAGVARIABLE(LuauCompileConstantRecordFix)
+LUAU_FASTFLAGVARIABLE(LuauCompileTableFoldConditionLocals)
 
 namespace Luau
 {
@@ -49,11 +48,6 @@ static bool constantsEqual(const Constant& la, const Constant& ra)
 
     case Constant::Type_Table:
         return ra.type == Constant::Type_Table && la.valueTable == ra.valueTable;
-
-    case Constant::Type_Integer:
-        if (FFlag::LuauIntegerType2)
-            return ra.type == Constant::Type_Integer && la.valueInteger64 == ra.valueInteger64;
-        [[fallthrough]];
 
     default:
         LUAU_ASSERT(!"Unexpected constant type in comparison");
@@ -490,8 +484,7 @@ static void foldBinary(Constant& result, AstExprBinary::Op op, const Constant& l
         break;
 
     case AstExprBinary::CompareNe:
-        if (la.type != Constant::Type_Unknown && ra.type != Constant::Type_Unknown &&
-            !(FFlag::LuauCompileNoFoldVectorEqW && vectorsDifferOnlyInW(la, ra)))
+        if (la.type != Constant::Type_Unknown && ra.type != Constant::Type_Unknown && !vectorsDifferOnlyInW(la, ra))
         {
             result.type = Constant::Type_Boolean;
             result.valueBoolean = !constantsEqual(la, ra);
@@ -499,8 +492,7 @@ static void foldBinary(Constant& result, AstExprBinary::Op op, const Constant& l
         break;
 
     case AstExprBinary::CompareEq:
-        if (la.type != Constant::Type_Unknown && ra.type != Constant::Type_Unknown &&
-            !(FFlag::LuauCompileNoFoldVectorEqW && vectorsDifferOnlyInW(la, ra)))
+        if (la.type != Constant::Type_Unknown && ra.type != Constant::Type_Unknown && !vectorsDifferOnlyInW(la, ra))
         {
             result.type = Constant::Type_Boolean;
             result.valueBoolean = constantsEqual(la, ra);
@@ -661,7 +653,7 @@ struct TableMutationTracker : AstVisitor
         }
     }
 
-    void markEscapedTableIndex(AstExpr* expr, bool isLvalue_DEPRECATED)
+    void markEscapedTableIndex(AstExpr* expr)
     {
         if (AstExprIndexName* idx = expr->as<AstExprIndexName>())
         {
@@ -670,9 +662,6 @@ struct TableMutationTracker : AstVisitor
         else if (AstExprIndexExpr* idx = expr->as<AstExprIndexExpr>())
         {
             markEscaped(idx->expr);
-
-            if (!FFlag::LuauCompileTableFoldFix && isLvalue_DEPRECATED)
-                markEscaped(idx->index);
         }
     }
 
@@ -706,7 +695,7 @@ struct TableMutationTracker : AstVisitor
 
         // Table indexed in a self call escapes through 'self'
         if (node->self)
-            markEscapedTableIndex(node->func, false);
+            markEscapedTableIndex(node->func);
 
         return true;
     }
@@ -727,16 +716,14 @@ struct TableMutationTracker : AstVisitor
 
     bool visit(AstExprBinary* node) override
     {
-        if (FFlag::LuauCompileTableFoldFix)
-            markEscapedBinaryOp(node->left, node->right, node->op);
+        markEscapedBinaryOp(node->left, node->right, node->op);
 
         return true;
     }
 
     bool visit(AstExprIndexExpr* node) override
     {
-        if (FFlag::LuauCompileTableFoldFix)
-            markEscaped(node->index);
+        markEscaped(node->index);
 
         return true;
     }
@@ -750,6 +737,30 @@ struct TableMutationTracker : AstVisitor
         return true;
     }
 
+    bool visit(AstStatIf* node) override
+    {
+        if (FFlag::LuauCompileTableFoldConditionLocals && node->conditionLocal)
+            markEscaped(node->condition);
+
+        return true;
+    }
+
+    bool visit(AstStatWhile* node) override
+    {
+        if (FFlag::LuauCompileTableFoldConditionLocals && node->conditionLocal)
+            markEscaped(node->condition);
+
+        return true;
+    }
+
+    bool visit(AstExprIfElse* node) override
+    {
+        if (FFlag::LuauCompileTableFoldConditionLocals && node->conditionLocal)
+            markEscaped(node->condition);
+
+        return true;
+    }
+
     bool visit(AstStatAssign* node) override
     {
         // RHS values that are table locals are being aliased
@@ -758,7 +769,7 @@ struct TableMutationTracker : AstVisitor
 
         // LHS index expressions mutate the table being indexed
         for (AstExpr* lhs : node->vars)
-            markEscapedTableIndex(lhs, true);
+            markEscapedTableIndex(lhs);
 
         return true;
     }
@@ -766,10 +777,9 @@ struct TableMutationTracker : AstVisitor
     bool visit(AstStatCompoundAssign* node) override
     {
         // LHS index expressions mutate the table
-        markEscapedTableIndex(node->var, true);
+        markEscapedTableIndex(node->var);
 
-        if (FFlag::LuauCompileTableFoldFix)
-            markEscapedBinaryOp(node->var, node->value, node->op);
+        markEscapedBinaryOp(node->var, node->value, node->op);
 
         return true;
     }
@@ -777,7 +787,7 @@ struct TableMutationTracker : AstVisitor
     bool visit(AstStatFunction* node) override
     {
         // Adding a method on a table mutates it
-        markEscapedTableIndex(node->name, true);
+        markEscapedTableIndex(node->name);
         return true;
     }
 
@@ -874,11 +884,6 @@ struct ConstantVisitor : AstVisitor
         {
             result.type = Constant::Type_Number;
             result.valueNumber = expr->value;
-        }
-        else if (AstExprConstantInteger* expr = node->as<AstExprConstantInteger>())
-        {
-            result.type = Constant::Type_Integer;
-            result.valueInteger64 = expr->value;
         }
         else if (AstExprConstantString* expr = node->as<AstExprConstantString>())
         {
@@ -1140,11 +1145,11 @@ struct ConstantVisitor : AstVisitor
     template<typename T>
     void recordConstant(DenseHashMap<T, Constant>& map, T key, const Constant& value)
     {
-        if (value.type == Constant::Type_Table)
+        if (!FFlag::LuauCompileConstantRecordFix && value.type == Constant::Type_Table)
         {
-            // Table constants are recorded in a separate map
+            // Table constants are recorded in a separate map, but change can still affect the old value
         }
-        else if (value.type != Constant::Type_Unknown)
+        else if (value.type != Constant::Type_Unknown && (!FFlag::LuauCompileConstantRecordFix || value.type != Constant::Type_Table))
         {
             logChange(map, key);
             map[key] = value;
@@ -1329,9 +1334,12 @@ void buildTableConstantMap(DenseHashMap<AstLocal*, TableConstantKind>& result, c
     }
 }
 
-void undoChanges(DenseHashMap<AstExpr*, Constant>& constants, const ExprConstantChangeLog& changes)
+void undoChanges(DenseHashMap<AstExpr*, Constant>& constants, ExprConstantChangeLog& changes, size_t offset)
 {
-    for (auto it = changes.rbegin(); it != changes.rend(); ++it)
+    if (FFlag::LuauCompileConstantRecordFix)
+        LUAU_ASSERT(offset <= changes.size());
+
+    for (auto it = changes.rbegin(); it != (FFlag::LuauCompileConstantRecordFix ? changes.rend() - offset : changes.rend()); ++it)
     {
         if (it->wasAbsent)
         {
@@ -1343,11 +1351,17 @@ void undoChanges(DenseHashMap<AstExpr*, Constant>& constants, const ExprConstant
             constants[it->key] = it->oldValue;
         }
     }
+
+    if (FFlag::LuauCompileConstantRecordFix)
+        changes.resize(offset);
 }
 
-void undoChanges(DenseHashMap<AstLocal*, Constant>& locals, const LocalConstantChangeLog& changes)
+void undoChanges(DenseHashMap<AstLocal*, Constant>& locals, LocalConstantChangeLog& changes, size_t offset)
 {
-    for (auto it = changes.rbegin(); it != changes.rend(); ++it)
+    if (FFlag::LuauCompileConstantRecordFix)
+        LUAU_ASSERT(offset <= changes.size());
+
+    for (auto it = changes.rbegin(); it != (FFlag::LuauCompileConstantRecordFix ? changes.rend() - offset : changes.rend()); ++it)
     {
         if (it->wasAbsent)
         {
@@ -1359,6 +1373,9 @@ void undoChanges(DenseHashMap<AstLocal*, Constant>& locals, const LocalConstantC
             locals[it->key] = it->oldValue;
         }
     }
+
+    if (FFlag::LuauCompileConstantRecordFix)
+        changes.resize(offset);
 }
 
 void foldConstants(

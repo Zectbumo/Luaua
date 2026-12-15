@@ -307,7 +307,7 @@ end
 -- break out of a loop from an if-local then-block
 do
     local seen = {}
-    for i = 1, 5 do
+    for i = 1, 6 do
         if local x = i then
             table.insert(seen, x)
             if x == 3 then
@@ -316,13 +316,13 @@ do
         end
     end
     assert(#seen == 3)
-    assert(seen[3] == 3)
+    assert(seen[2] == 3)
 end
 
 -- continue in a loop from an if-local then-block
 do
     local sum = 0
-    for i = 1, 5 do
+    for i = 1, 6 do
         if local even = (i % 2 == 0) then
             continue
         end
@@ -348,14 +348,14 @@ end
 -- each loop iteration gets a fresh binding captured independently
 do
     local closures = {}
-    for i = 1, 3 do
+    for i = 0, 3 do
         if local x = i then
             closures[i] = function() return x end
         end
     end
+    assert(closures[0]() == 0)
     assert(closures[1]() == 1)
     assert(closures[2]() == 2)
-    assert(closures[3]() == 3)
 end
 
 -- return from within the then-block
@@ -504,12 +504,12 @@ end
 -- each iteration captures a fresh binding
 do
     local closures = {}
-    for i = 1, 3 do
+    for i = 0, 3 do
         closures[i] = if local x = i then (function() return x end) else (function() return 0 end)
     end
+    assert(closures[0]() == 0)
     assert(closures[1]() == 1)
     assert(closures[2]() == 2)
-    assert(closures[3]() == 3)
 end
 
 -- backwards compatibility for context-sensitive const
@@ -520,6 +520,20 @@ do
     end
 
     assert(if const then const == 3 else false)
+end
+
+do
+    local t = { a = 1 }
+    if local u = t then
+        u.a = 2
+    end
+    assert(t.a == 2)
+end
+
+do
+    local t = { a = 1 }
+    local _ = if local u = t then rawset(u, "a", 2) else nil
+    assert(t.a == 2)
 end
 
 return "OK"

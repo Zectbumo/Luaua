@@ -566,6 +566,33 @@ do
     local s, r = pcall(wrapped)
     assert(not s)
     assert(r == "cannot run finalizers from a wrapped coroutine")
+
+    -- closing will not find finalizers after that error
+    local s = coroutine.close(co)
+    assert(s)
+end
+
+-- coroutine.finally (wrapped coroutine cannot run finalizers on error)
+do
+    local co
+    local wrapped = coroutine.wrap(function()
+        co = coroutine.running()
+        coroutine.yield()
+        error("wrap error")
+    end)
+
+    wrapped()
+
+    coroutine.finally(co, function() assert(false) end)
+
+    local s, r = pcall(wrapped)
+    assert(not s)
+    assert(r == "cannot run finalizers from a wrapped coroutine")
+
+    -- closing will not find finalizers after that error
+    local s, r = coroutine.close(co)
+    assert(not s)
+    assert(string.find(r, "wrap error"))
 end
 
 -- coroutine.finally (cannot register on completed coroutine during dispatch)
@@ -707,7 +734,7 @@ do
     end)
 
     local count = 0
-    for i = 1,30000 do
+    for i = 0,30000 do
         coroutine.finally(co, function(status, value)
             assert(status == "finished")
             count += 1
@@ -809,19 +836,19 @@ do
     local ok = Promise.new(function() return 123 end):andThen(record("ok"))
     coroutine.resume(ok.co)
     ok:andThen(record("ok_late"))
-    assert(outcomes.ok[1] == "finished" and outcomes.ok[2] == 123)
-    assert(outcomes.ok_late[1] == "finished" and outcomes.ok_late[2] == 123)
+    assert(outcomes.ok[0] == "finished" and outcomes.ok[1] == 123)
+    assert(outcomes.ok_late[0] == "finished" and outcomes.ok_late[1] == 123)
 
     -- error: handler sees 'error' with the raised message
     local err = Promise.new(function() error("failed") end):andThen(record("err"))
     coroutine.resume(err.co)
-    assert(outcomes.err[1] == "error" and string.find(outcomes.err[2], "failed"))
+    assert(outcomes.err[0] == "error" and string.find(outcomes.err[1], "failed"))
 
     -- cancellation: close on a yielded coroutine surfaces 'cancelled'
     local canc = Promise.new(function() coroutine.yield() end):andThen(record("canc"))
     coroutine.resume(canc.co)
     coroutine.close(canc.co)
-    assert(outcomes.canc[1] == "cancelled")
+    assert(outcomes.canc[0] == "cancelled")
 
     -- Promise.all: aggregate a batch of promises across every completion mode
     local p1 = Promise.new(function() return "one" end)
@@ -836,11 +863,25 @@ do
     coroutine.resume(p3.co)
     coroutine.close(p3.co)
 
-    assert(outcomes.batch[1] == "finished")
-    local all = outcomes.batch[2]
-    assert(all[1][1] == "finished" and all[1][2] == "one")
-    assert(all[2][1] == "error" and string.find(all[2][2], "two"))
-    assert(all[3][1] == "cancelled")
+    assert(outcomes.batch[0] == "finished")
+    local all = outcomes.batch[1]
+    assert(all[0][0] == "finished" and all[0][1] == "one")
+    assert(all[1][0] == "error" and string.find(all[1][1], "two"))
+    assert(all[2][0] == "cancelled")
+end
+
+do
+    local values = table.create(maxcstack - 1, 2)
+
+    local co = coroutine.create(function(...) return 1, ... end)
+    local s, r = pcall(coroutine.resume, co, table.unpack(values))
+    assert(not s)
+    assert(string.find(r, "too many results to resume"))
+
+    local wrapped = coroutine.wrap(function(...) return 1, 2, ... end)
+    local s, r = pcall(wrapped, table.unpack(values))
+    assert(not s)
+    assert(string.find(r, "too many results to resume"))
 end
 
 return 'OK'

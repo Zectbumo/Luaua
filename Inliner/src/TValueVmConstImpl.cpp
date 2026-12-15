@@ -2,9 +2,9 @@
 #include "TValueVmConstImpl.h"
 
 #include "lnumutils.h"
+#include "lmem.h"
 #include "lgc.h"
 #include "lobject.h"
-#include "lvector.h"
 #include "lvm.h"
 
 namespace Luau
@@ -261,9 +261,6 @@ std::optional<bool> TValueVmConstImpl::eq(const BcOp& lhsOp, const BcOp& rhsOp) 
 
         if (ttype(lhs) != ttype(rhs))
             return false;
-
-        if (ttisinteger(lhs))
-            return lvalue(lhs) == lvalue(rhs);
 
         if (ttisstring(lhs))
             return tsvalue(lhs) == tsvalue(rhs); // strings are interned

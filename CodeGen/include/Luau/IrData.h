@@ -67,10 +67,6 @@ enum class IrCmd : uint8_t
     // A: Rn
     LOAD_INT,
 
-    // Load an int64 from TValue
-    // A: Rn
-    LOAD_INT64,
-
     // Load a float field from vector (use FLOAT_TO_NUM to convert to double)
     // A: Rn or Kn
     // B: int (offset from the start of TValue)
@@ -131,11 +127,6 @@ enum class IrCmd : uint8_t
     // A: Rn
     // B: int
     STORE_INT,
-
-    // Store an int64 into TValue
-    // A: Rn
-    // B: int64
-    STORE_INT64,
 
     // Store a vector into TValue
     // When optional 'E' tag is present, it is written out to the TValue as well
@@ -349,7 +340,8 @@ enum class IrCmd : uint8_t
     ABS_VEC,
 
     // Compute dot product between two vectors as a float number (use FLOAT_TO_NUM to convert to double)
-    // A, B: TValue (vector)
+    // A, B: TValue
+    // C: int (component count, 3 or 4)
     DOT_VEC,
 
     // Extract a component of a vector (use FLOAT_TO_NUM to convert to double)
@@ -548,6 +540,10 @@ enum class IrCmd : uint8_t
     // A: TValue
     TAG_VECTOR,
 
+    // Clear the fourth lane to be zero, preserving X/Y/Z components
+    // A: TValue (vector)
+    UNTAG_VECTOR,
+
     // Clear high register bits of an unsigned integer register. Used to sanitize value of 'producesDirtyHighRegisterBits' instructions.
     // A: uint
     TRUNCATE_UINT,
@@ -594,6 +590,17 @@ enum class IrCmd : uint8_t
     // C: int (argument count or -1 to use all arguments up to stack top)
     // D: int (result count or -1 to preserve all results and adjust stack top)
     INVOKE_FASTPCALL,
+
+    // Call an object method (namecall lookup and the call itself)
+    // - if function yields, performs a yield
+    // - if a target Luau function needs to run, switches execution to it
+    // - continues if the target call resolved immediately
+    // A: unsigned int (pcpos)
+    // B: Rn (argument/result start)
+    // C: Rn (object)
+    // D: int (argument count or -1 to use all arguments up to stack top)
+    // E: int (result count or -1 to preserve all results and adjust stack top)
+    INVOKE_NAMECALL,
 
     // Fallback functions
 
@@ -991,6 +998,54 @@ enum class IrCmd : uint8_t
     // C: double/int (optional, 2nd argument)
     INVOKE_LIBM,
 
+    // Atomic C++ calls for embedder-specialized userdata reads: the callee never runs Luau code or yields, and may raise only
+    // after a SET_SAVEDPC. A is the callee and D its bound `ctx` argument. CALL_ATOMIC_NOGC_* callees also never allocate,
+    // never touch the Luau stack and write only their output operand; through `L` they may only update per-thread embedder state.
+    // B and C hold userdata objects, callees receive their data pointers.
+
+    // `double callee(lua_State* L, void* ctx, void* self)`
+    // A: int64 callee
+    // B: pointer (self)
+    // D: int64 ctx
+    CALL_ATOMIC_NOGC_NUM,
+
+    // `int callee(lua_State* L, void* ctx, void* self)`
+    // A: int64 callee
+    // B: pointer (self)
+    // D: int64 ctx
+    CALL_ATOMIC_NOGC_INT,
+
+    // `void callee(lua_State* L, void* ctx, void* self, int resultReg)`: pushes the result and moves it into register C.
+    // The callee has LUA_MINSTACK free stack slots.
+    // A: int64 callee
+    // B: pointer (self)
+    // C: Rn (result)
+    // D: int64 ctx
+    CALL_ATOMIC_GC,
+
+    // Like CALL_ATOMIC_GC, but `int callee(...)` returns 0 without writing C to decline.
+    // C is treated as always written, so a VM exit at the same pc must precede it.
+    // A: int64 callee
+    // B: pointer (self)
+    // C: Rn (result)
+    // D: int64 ctx
+    CALL_ATOMIC_GC_GATED,
+
+    // `void callee(lua_State* L, void* ctx, void* self, float* out)`: writes vector components into register C, but not the tag.
+    // Requires LUA_VECTOR_DOUBLE == 0.
+    // A: int64 callee
+    // B: pointer (self)
+    // C: Rn (result)
+    // D: int64 ctx
+    CALL_ATOMIC_NOGC_VEC,
+
+    // `void callee(lua_State* L, void* ctx, void* self, void* out)`: constructs the value into the data of userdata C.
+    // A: int64 callee
+    // B: pointer (self)
+    // C: pointer (destination userdata)
+    // D: int64 ctx
+    CALL_ATOMIC_NOGC_BOXED,
+
     // Returns the string name of a type based on tag, alternative for type(x)
     // A: tag
     GET_TYPE,
@@ -1003,81 +1058,124 @@ enum class IrCmd : uint8_t
     // A: Rn (level)
     FINDUPVAL,
 
-    // Read i8 (sign-extended to int) from buffer storage at specified offset
-    // A: pointer (buffer)
+    // Read i8 (sign-extended to int) from memory storage at specified offset
+    // A: pointer (buffer/userdata)
     // B: int (offset)
+    // C: tag (storage kind)
     BUFFER_READI8,
 
-    // Read u8 (zero-extended to int) from buffer storage at specified offset
-    // A: pointer (buffer)
+    // Read u8 (zero-extended to int) from memory storage at specified offset
+    // A: pointer (buffer/userdata)
     // B: int (offset)
+    // C: tag (storage kind)
     BUFFER_READU8,
 
-    // Write i8/u8 value (int argument is truncated) to buffer storage at specified offset
-    // A: pointer (buffer)
+    // Write i8/u8 value (int argument is truncated) to memory storage at specified offset
+    // A: pointer (buffer/userdata)
     // B: int (offset)
     // C: int (value)
+    // D: tag (storage kind)
     BUFFER_WRITEI8,
 
-    // Read i16 (sign-extended to int) from buffer storage at specified offset
-    // A: pointer (buffer)
+    // Read i16 (sign-extended to int) from memory storage at specified offset
+    // A: pointer (buffer/userdata)
     // B: int (offset)
+    // C: tag (storage kind)
     BUFFER_READI16,
 
-    // Read u16 (zero-extended to int) from buffer storage at specified offset
-    // A: pointer (buffer)
+    // Read u16 (zero-extended to int) from memory storage at specified offset
+    // A: pointer (buffer/userdata)
     // B: int (offset)
+    // C: tag (storage kind)
     BUFFER_READU16,
 
-    // Write i16/u16 value (int argument is truncated) to buffer storage at specified offset
-    // A: pointer (buffer)
+    // Write i16/u16 value (int argument is truncated) to memory storage at specified offset
+    // A: pointer (buffer/userdata)
     // B: int (offset)
     // C: int (value)
+    // D: tag (storage kind)
     BUFFER_WRITEI16,
 
-    // Read i32 value from buffer storage at specified offset
-    // A: pointer (buffer)
+    // Read i32 value from memory storage at specified offset
+    // A: pointer (buffer/userdata)
     // B: int (offset)
+    // C: tag (storage kind)
     BUFFER_READI32,
 
-    // Write i32/u32 value to buffer storage at specified offset
-    // A: pointer (buffer)
+    // Write i32/u32 value to memory storage at specified offset
+    // A: pointer (buffer/userdata)
     // B: int (offset)
     // C: int (value)
+    // D: tag (storage kind)
     BUFFER_WRITEI32,
 
-    // Read float value (use FLOAT_TO_NUM to convert to double) from buffer storage at specified offset
-    // A: pointer (buffer)
+    // Read float value (use FLOAT_TO_NUM to convert to double) from memory storage at specified offset
+    // A: pointer (buffer/userdata)
     // B: int (offset)
+    // C: tag (storage kind)
     BUFFER_READF32,
 
-    // Write float value (use NUM_TO_FLOAT to convert from double) to buffer storage at specified offset
-    // A: pointer (buffer)
+    // Write float value (use NUM_TO_FLOAT to convert from double) to memory storage at specified offset
+    // A: pointer (buffer/userdata)
     // B: int (offset)
     // C: float (value)
+    // D: tag (storage kind)
     BUFFER_WRITEF32,
 
-    // Read double value from buffer storage at specified offset
-    // A: pointer (buffer)
+    // Read double value from memory storage at specified offset
+    // A: pointer (buffer/userdata)
     // B: int (offset)
+    // C: tag (storage kind)
     BUFFER_READF64,
 
-    // Write double value to buffer storage at specified offset
-    // A: pointer (buffer)
+    // Write double value to memory storage at specified offset
+    // A: pointer (buffer/userdata)
     // B: int (offset)
     // C: double (value)
+    // D: tag (storage kind)
     BUFFER_WRITEF64,
 
-    // Read int64 value from buffer storage at specified offset
-    // A: pointer (buffer)
+    // Read int64 value from memory storage at specified offset
+    // A: pointer (buffer/userdata)
     // B: int (offset)
+    // C: tag (storage kind)
     BUFFER_READI64,
 
-    // Write i64/u64 value to buffer storage at specified offset
-    // A: pointer (buffer)
+    // Write i64/u64 value to memory storage at specified offset
+    // A: pointer (buffer/userdata)
     // B: int (offset)
     // C: int64 (value)
+    // D: tag (storage kind)
     BUFFER_WRITEI64,
+
+    // Read 'count' (2 or 3) contiguous f32 values from buffer storage into a vector value; unused lanes are zeroed
+    // A: pointer (buffer or userdata)
+    // B: int (offset)
+    // C: tag (LUA_TBUFFER or LUA_TUSERDATA)
+    // D: int (component count)
+    // Produces a vector value in a single SIMD register; combine with TAG_VECTOR before storing
+    BUFFER_READVECTOR,
+
+    // Write 'count' (2 or 3) contiguous f32 values from a vector value to buffer storage
+    // A: pointer (buffer or userdata)
+    // B: int (offset)
+    // C: TValue (vector, only the lower 'count' f32 lanes are written)
+    // D: tag (LUA_TBUFFER or LUA_TUSERDATA)
+    // E: int (component count)
+    BUFFER_WRITEVECTOR,
+
+    // Read 4 packed floats from memory storage at specified offset
+    // A: pointer (buffer/userdata)
+    // B: int (offset)
+    // C: tag (storage kind)
+    BUFFER_READF32X4,
+
+    // Write 4 packed floats value to memory storage at specified offset
+    // A: pointer (buffer/userdata)
+    // B: int (offset)
+    // C: TValue (value)
+    // D: tag (storage kind)
+    BUFFER_WRITEF32X4,
 
     // Perform a conditional jump based on the result of Proto ID comparison
     // A: closure pointer
@@ -1085,6 +1183,29 @@ enum class IrCmd : uint8_t
     // C: block (if true)
     // D: block (if false)
     JUMP_CMP_PROTOID,
+
+    // Class instructions: currently, unconditionally execute fallback functions
+
+    // A: unsigned int (bytecode instruction index)
+    // B: target VM register of class
+    // C: source VM register of superclass, or -1 if no superclass
+    FALLBACK_NEWCLASS,
+
+    // A: unsigned int (bytecode instruction index)
+    // B: VM register of class
+    // C: VM register with initial value of this member. currently must be a function
+    FALLBACK_NEWCLASSMEMBER,
+
+    // A: unsigned int (bytecode instruction index)
+    // B: target VM register
+    // C: source VM register of class instance or class object
+    // D: 1 if namecall, else 0
+    FALLBACK_GETPRIVATEFIELD,
+
+    // A: unsigned int (bytecode instruction index)
+    // B: source VM register of field value
+    // C: source VM register of class instance or class object
+    FALLBACK_SETPRIVATEFIELD,
 };
 
 enum class IrConstKind : uint8_t
@@ -1509,6 +1630,7 @@ struct VmExitStoreRecord
 struct VmExitStoreInfo
 {
     uint8_t reg = 0;
+    uint8_t expectedTag = kUnknownTag;
     SmallVector<VmExitStoreRecord, 2> stores;
 };
 

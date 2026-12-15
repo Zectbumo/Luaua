@@ -7,9 +7,6 @@
 
 #include <optional>
 
-LUAU_FASTFLAG(LuauCodegenUpdateSafeEnvList)
-LUAU_FASTFLAG(LuauCodegenCmpAnySideEffecting)
-
 namespace Luau
 {
 namespace CodeGen
@@ -109,9 +106,9 @@ inline bool canInvalidateSafeEnv(IrCmd cmd)
     case IrCmd::FALLBACK_SETTABLEKS:
     case IrCmd::FALLBACK_NAMECALL:
     case IrCmd::FALLBACK_FORGPREP:
-        return true;
     case IrCmd::INVOKE_FASTPCALL:
-        return FFlag::LuauCodegenUpdateSafeEnvList;
+    case IrCmd::INVOKE_NAMECALL:
+        return true;
     default:
         break;
     }
@@ -127,10 +124,11 @@ inline bool isPseudo(IrCmd cmd)
 
 inline bool hasSideEffects(IrCmd cmd)
 {
-    if (cmd == IrCmd::INVOKE_FASTCALL)
+    // Return a value but also write VM registers
+    if (cmd == IrCmd::INVOKE_FASTCALL || cmd == IrCmd::CALL_ATOMIC_GC_GATED)
         return true;
 
-    if (FFlag::LuauCodegenCmpAnySideEffecting && cmd == IrCmd::CMP_ANY)
+    if (cmd == IrCmd::CMP_ANY)
         return true;
 
     if (isPseudo(cmd))

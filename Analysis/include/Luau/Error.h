@@ -446,6 +446,7 @@ struct CannotAssignToNever
         // when assigning to a property in a union of tables, the properties type
         // is narrowed to the intersection of its type in each variant.
         PropertyNarrowed,
+        IndexerNarrowed
     };
 
     Reason reason;
@@ -627,13 +628,6 @@ struct ConstructorsShouldNotReturnAnything
     }
 };
 
-struct CyclicClassInheritance
-{
-    std::vector<Name> cycle;
-
-    bool operator==(const CyclicClassInheritance& rhs) const;
-};
-
 struct InvalidClassExtension
 {
     enum Context
@@ -671,6 +665,7 @@ struct MissingConstructor
 {
     Name className;
     Name superName;
+    bool neededForPrivateProps;
 
     bool operator==(const MissingConstructor& rhs) const;
 };
@@ -680,6 +675,24 @@ struct NotIterable
     TypeId ty;
 
     bool operator==(const NotIterable& rhs) const;
+};
+
+struct IllegalPrivateAccess
+{
+    enum class Reasoning
+    {
+        UnknownProp, // An unknown prop error where the compiler will error
+        NonMethodContext,
+        NotAClass,
+        UnknownPropOnClass,
+        UnknownPropOnInstance
+    };
+
+    Name className;
+    Name propName;
+    Reasoning reasoning;
+
+    bool operator==(const IllegalPrivateAccess& rhs) const;
 };
 
 using TypeErrorData = Variant<
@@ -749,12 +762,12 @@ using TypeErrorData = Variant<
     AmbiguousFunctionCall,
     UninitializedFieldAccess,
     ConstructorsShouldNotReturnAnything,
-    CyclicClassInheritance,
     InvalidClassExtension,
     IncompatibleClassMethodOverride,
     IllegalClassPropertyOverride,
     MissingConstructor,
-    NotIterable>;
+    NotIterable,
+    IllegalPrivateAccess>;
 
 struct TypeErrorSummary
 {

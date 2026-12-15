@@ -20,7 +20,6 @@ struct Constant
         Type_Nil,
         Type_Boolean,
         Type_Number,
-        Type_Integer,
         Type_Vectorf,
         Type_Vectord,
         Type_String,
@@ -34,7 +33,6 @@ struct Constant
     {
         bool valueBoolean;
         double valueNumber;
-        int64_t valueInteger64;
         float valueVectorf[4];
         double valueVectord[4];
         size_t valueTable;                 // index pointing to constant table entry with table's constant properties
@@ -79,8 +77,8 @@ struct LocalConstantChange
 using ExprConstantChangeLog = std::vector<ExprConstantChange>;
 using LocalConstantChangeLog = std::vector<LocalConstantChange>;
 
-void undoChanges(DenseHashMap<AstExpr*, Constant>& constants, const ExprConstantChangeLog& changes);
-void undoChanges(DenseHashMap<AstLocal*, Constant>& locals, const LocalConstantChangeLog& changes);
+void undoChanges(DenseHashMap<AstExpr*, Constant>& constants, ExprConstantChangeLog& changes, size_t offset);
+void undoChanges(DenseHashMap<AstLocal*, Constant>& locals, LocalConstantChangeLog& changes, size_t offset);
 
 void foldConstants(
     DenseHashMap<AstExpr*, Constant>& constants,

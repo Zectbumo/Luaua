@@ -1,0 +1,13 @@
+[flags-on]
+strict = '''
+./analysis/builtins/select_past_last_argument_not_enough_values.luau(3,1): TypeError: Argument count mismatch. Function expects 1 argument, but none are specified
+'''
+nonstrict = ""
+runtime = ""
+
+[flags-off]
+strict = '''
+./analysis/builtins/select_past_last_argument_not_enough_values.luau(3,1): TypeError: Argument count mismatch. Function expects 1 argument, but none are specified
+'''
+nonstrict = ""
+runtime = ""
