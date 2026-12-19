@@ -636,9 +636,9 @@ static int tfind(lua_State* L)
         return 1;
     }
 
-    for (int i = init;; ++i)
+    for (unsigned i = unsigned(init); i <= INT_MAX; ++i)
     {
-        const TValue* e = luaH_getnum(t, i);
+        const TValue* e = luaH_getnum(t, int(i));
         if (ttisnil(e))
             break;
 
@@ -646,7 +646,7 @@ static int tfind(lua_State* L)
 
         if (equalobj(L, v, e))
         {
-            lua_pushinteger(L, i);
+            lua_pushinteger(L, int(i));
             return 1;
         }
     }

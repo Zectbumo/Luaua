@@ -2408,7 +2408,7 @@ void TypeChecker2::checkPrivateFieldAccess(TypeId exprType, Location location, c
         LUAU_ASSERT(cls->relation->get_if<Klass>());
         // Does this class or an enclosing ancestor have this private property?
         bool propFound = false, accessOk = false;
-        for (const ExternType* clsExtern = cls; clsExtern != nullptr; clsExtern = get<ExternType>(clsExtern->parent))
+        for (const ExternType* clsExtern = cls; clsExtern && clsExtern->relation; clsExtern = get<ExternType>(clsExtern->parent))
         {
             // Are we trying to write to a static private?
             if (context == ValueContext::LValue)
