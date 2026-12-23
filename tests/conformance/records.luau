@@ -133,6 +133,57 @@ for i = 0, 16 do
 end
 assert(next(indexed, cursor) == nil)
 
--- Expose a populated array to the embedding check.
+-- The extra vector formats are live views, including the fourth component
+-- and all 32 integer bits even on the default three-float VM.
+local wide = record.define({
+  {"uv", "vec2f"}, {"tint", "vec4f"}, {"grid", "vec2i"}, {"extent", "vec2u"},
+  {"start", "vec3i"}, {"tail", "u32"}, {"mask", "vec3u"}, {"lower", "vec4i"}, {"upper", "vec4u"}
+}).create(2)
+local w = wide[1]
+local uv = w.uv
+w.uv = {x = 0.1, y = 2}
+assert(uv.x == 0.10000000149011612 and uv.y == 2 and wide[0].uv.x == 0)
+w.tint = {x = 1, y = 2, z = 3, w = 4}
+w.tint.w += 0.5
+w.grid = {x = -2147483648, y = 2147483647}
+w.extent = {x = 4294967295, y = 16777217}
+w.tail = 123
+w.start = {x = -1, y = 2, z = -2147483648}
+w.mask = {x = 1, y = 16777217, z = 4294967295}
+w.lower = {x = -2147483648, y = -1, z = 0, w = 2147483647}
+w.upper = {x = 0, y = 1, z = 16777217, w = 4294967295}
+assert(w.tint.w == 4.5 and w.grid.x == -2147483648 and w.extent.y == 16777217)
+assert(w.start.z == -2147483648 and w.tail == 123 and w.mask.z == 4294967295)
+assert(w.lower.w == 2147483647 and w.upper.z == 16777217)
+wide[0].upper = w.upper
+wide[0].upper.w = 0
+assert(w.upper.w == 4294967295 and wide[0].upper.z == 16777217)
+local function lane(r, field, component, n)
+  r[field][component] = n
+  return r[field][component]
+end
+assert(lane(w, "upper", "y", 42) == 42)
+rejects(function() return uv.z end)
+rejects(function() w.start.w = 0 end)
+rejects(function() w.upper.x = 0.1 end)
+rejects(function() w.lower.x = 2147483648 end)
+rejects(function() w.extent.y = -1 end)
+rejects(function() w.uv = w.mask end)
+rejects(function() w.upper = {x = 1, y = 1, z = 1, w = 4294967296} end)
+rejects(function() w.upper = {x = 1, y = 1, z = 1} end)
+rejects(function() w.upper = w.lower end)
+assert(w.upper.x == 0 and w.upper.y == 42 and w.upper.w == 4294967295)
+local function retain()
+  local view = record.define({{"value", "vec4u"}}).create(2)[1].value
+  view.w = 4294967295
+  return view
+end
+local kept = retain()
+local views = {[w.uv] = 1, [w.tint] = 2, [wide[0].uv] = 3}
+collectgarbage("collect")
+assert(kept.w == 4294967295 and views[uv] == 1 and views[wide[1].tint] == 2 and views[wide[0].uv] == 3)
+
+-- Expose populated arrays to the embedding check.
+recordVectors = wide
 recordArray = a
 return "OK"

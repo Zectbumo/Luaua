@@ -1411,6 +1411,35 @@ TEST_CASE("RecordArrays")
     float health = 0;
     memcpy(&health, last + offsets[1], sizeof(health));
     CHECK(health == 12.5f);
+
+    lua_getglobal(L, "recordVectors");
+    data = lua_torecordarray(L, -1, &count, &stride, &fields);
+    REQUIRE(data);
+    REQUIRE(count == 2);
+    REQUIRE(stride == 112);
+    REQUIRE(fields == 9);
+    const char* vectorFormats[] = {"vec2f", "vec4f", "vec2i", "vec2u", "vec3i", "u32", "vec3u", "vec4i", "vec4u"};
+    const unsigned vectorOffsets[] = {0, 16, 32, 40, 48, 60, 64, 80, 96};
+    for (unsigned i = 0; i < fields; ++i)
+    {
+        unsigned offset = 0;
+        const char* format = nullptr;
+        REQUIRE(lua_recordfield(L, -1, i, &format, &offset));
+        REQUIRE(format);
+        CHECK(std::string(format) == vectorFormats[i]);
+        CHECK(offset == vectorOffsets[i]);
+    }
+    last = static_cast<const char*>(data) + stride;
+    uint32_t upper[4];
+    memcpy(upper, last + 96, sizeof(upper));
+    CHECK(upper[1] == 42);
+    CHECK(upper[2] == 16777217);
+    CHECK(upper[3] == UINT32_MAX);
+    lua_pushnumber(L, 1);
+    lua_gettable(L, -2);
+    lua_getfield(L, -1, "upper");
+    CHECK(!lua_torecordarray(L, -1, nullptr, nullptr, nullptr));
+    CHECK(lua_topointer(L, -1) == last + 96);
 }
 
 TEST_CASE("Buffers")

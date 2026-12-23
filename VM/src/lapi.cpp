@@ -16,6 +16,7 @@
 #include "lvm.h"
 #include "lnumutils.h"
 #include "lbuffer.h"
+#include "lrecord.h"
 
 #include <limits.h>
 #include <string.h>
@@ -654,6 +655,8 @@ const void* lua_topointer(lua_State* L, int idx)
     case LUA_TRECORD:
         if (o->extra[0] >= 0)
             return recordvalue(o)->data + unsigned(o->extra[0]) * recordvalue(o)->stride;
+        if (o->extra[0] <= kRecordView)
+            return recordvalue(o)->data + luaRecord_viewOffset(o);
         return gcvalue(o);
     case LUA_TUSERDATA:
         return uvalue(o)->data;

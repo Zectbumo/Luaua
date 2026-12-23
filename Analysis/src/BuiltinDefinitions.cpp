@@ -109,6 +109,7 @@ struct MagicRecordDefine final : MagicFunction
             return reject(fields->location, "Invalid record field count");
 
         TypeId number = context.solver->builtinTypes->numberType;
+        TypeArena& arena = *context.solver->arena;
         TableType::Props props;
         for (const auto& item : fields->items)
         {
@@ -130,6 +131,13 @@ struct MagicRecordDefine final : MagicFunction
                 type = vectorType;
             else if (format == RecordFormat::Bool)
                 type = context.solver->builtinTypes->booleanType;
+            else if (const RecordFormat& fmt = getRecordFormat(format); fmt.component != RecordFormat::Count)
+            {
+                TableType::Props lanes;
+                for (unsigned lane = 0; lane < fmt.size / 4; ++lane)
+                    lanes.emplace(std::string(1, "xyzw"[lane]), Property::rw(number));
+                type = arena.addType(TableType{std::move(lanes), std::nullopt, {}, TableState::Sealed});
+            }
 
             Property prop = Property::rw(type);
             prop.location = name->location;
@@ -137,7 +145,6 @@ struct MagicRecordDefine final : MagicFunction
                 return reject(name->location, "Duplicate record field name");
         }
 
-        TypeArena& arena = *context.solver->arena;
         TypeId row = arena.addType(TableType{props, std::nullopt, {}, TableState::Sealed});
         TypeId array = arena.addType(TableType{{}, TableIndexer(number, row, true), {}, TableState::Sealed});
         TypeId create = makeFunction(arena, std::nullopt, {number}, {array});

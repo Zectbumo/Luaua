@@ -5,7 +5,97 @@
 #include "lbuffer.h"
 #include "lgc.h"
 #include "lmem.h"
+#include "lstring.h"
+#include "ltable.h"
 #include "lualib.h"
+
+static_assert(MAX_BUFFER_SIZE <= (1 << 30), "record view needs a signed offset plus sentinels");
+static const char components[] = "xyzw";
+
+int luaRecord_lane(lua_State* L, const TValue* view, const TString* name)
+{
+    unsigned lanes = Luau::getRecordFormat(luaRecord_viewType(view)).size / 4;
+    if (name->len == 1)
+        for (unsigned i = 0; i < lanes; ++i)
+            if (getstr(name)[0] == components[i])
+                return int(i);
+    luaG_runerror(L, "unknown record vector component '%s'", getstr(name));
+}
+
+double luaRecord_readLane(const TValue* view, unsigned lane)
+{
+    const unsigned char* p = recordvalue(view)->data + luaRecord_viewOffset(view) + lane * 4;
+    switch (Luau::getRecordFormat(luaRecord_viewType(view)).component)
+    {
+    case Luau::RecordFormat::F32:
+        return luaRecord_load<float>(p);
+    case Luau::RecordFormat::I32:
+        return luaRecord_load<int32_t>(p);
+    case Luau::RecordFormat::U32:
+        return luaRecord_load<uint32_t>(p);
+    default:
+        LUAU_ASSERT(false);
+        return 0;
+    }
+}
+
+static void storelane(lua_State* L, unsigned char* dst, Luau::RecordFormat::Type component, double n)
+{
+    switch (component)
+    {
+    case Luau::RecordFormat::F32:
+        return luaRecord_store<float>(L, dst, n);
+    case Luau::RecordFormat::I32:
+        return luaRecord_store<int32_t>(L, dst, n);
+    case Luau::RecordFormat::U32:
+        return luaRecord_store<uint32_t>(L, dst, n);
+    default:
+        LUAU_ASSERT(false);
+    }
+}
+
+void luaRecord_writeLane(lua_State* L, const TValue* view, unsigned lane, const TValue* src)
+{
+    if (!ttisnumber(src))
+        luaG_runerror(L, "expected numeric vector component");
+    unsigned char* p = recordvalue(view)->data + luaRecord_viewOffset(view) + lane * 4;
+    storelane(L, p, Luau::getRecordFormat(luaRecord_viewType(view)).component, nvalue(src));
+}
+
+void luaRecord_writeVector(lua_State* L, unsigned char* dst, Luau::RecordFormat::Type type, const TValue* src)
+{
+    const Luau::RecordFormat& fmt = Luau::getRecordFormat(type);
+    bool view = ttisrecord(src) && src->extra[0] <= kRecordView;
+    if (view && luaRecord_viewType(src) == type)
+    {
+        // A same-format copy preserves float bits and allows self-assignment.
+        memmove(dst, recordvalue(src)->data + luaRecord_viewOffset(src), fmt.size);
+        return;
+    }
+    if (view && Luau::getRecordFormat(luaRecord_viewType(src)).size != fmt.size)
+        luaG_runerror(L, "record vector widths differ");
+    if (!view && !ttistable(src))
+        luaG_runerror(L, "expected vector components");
+
+    // Stage the whole assignment so a bad final lane cannot partially
+    // overwrite a row. Raw table reads never invoke script metamethods.
+    unsigned char packed[16];
+    for (unsigned lane = 0; lane < fmt.size / 4; ++lane)
+    {
+        double n;
+        if (view)
+            n = luaRecord_readLane(src, lane);
+        else
+        {
+            const TValue* v = luaH_getstr(hvalue(src), luaS_newlstr(L, components + lane, 1));
+            if (!ttisnumber(v))
+                luaG_runerror(L, "expected numeric vector component '%c'", components[lane]);
+            n = nvalue(v);
+        }
+        storelane(L, packed + lane * 4, fmt.component, n);
+    }
+    memcpy(dst, packed, fmt.size);
+}
 
 int luaRecord_find(lua_State* L, const LuauRecord* r, const TString* name)
 {

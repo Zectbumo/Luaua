@@ -12,7 +12,28 @@
 
 constexpr int kRecordBase = 0;
 
+// Arrays (-1) and schemas (-2) already use negative extra values. A vector
+// view keeps the array alive and encodes its byte offset and format below -2.
+// The eight-byte minimum alignment leaves three low bits for the format.
+constexpr int kRecordView = -3;
+constexpr unsigned kRecordViewMask = 7;
+static_assert(Luau::RecordFormat::Count - Luau::RecordFormat::Vec2f <= kRecordViewMask + 1, "too many view formats");
+
+inline unsigned luaRecord_viewOffset(const TValue* view)
+{
+    return unsigned(kRecordView - view->extra[0]) & ~kRecordViewMask;
+}
+
+inline Luau::RecordFormat::Type luaRecord_viewType(const TValue* view)
+{
+    return Luau::RecordFormat::Type(Luau::RecordFormat::Vec2f + (unsigned(kRecordView - view->extra[0]) & kRecordViewMask));
+}
+
 LUAI_FUNC int luaRecord_find(lua_State* L, const LuauRecord* r, const TString* name);
+LUAI_FUNC int luaRecord_lane(lua_State* L, const TValue* view, const TString* name);
+LUAI_FUNC double luaRecord_readLane(const TValue* view, unsigned lane);
+LUAI_FUNC void luaRecord_writeLane(lua_State* L, const TValue* view, unsigned lane, const TValue* src);
+LUAI_FUNC void luaRecord_writeVector(lua_State* L, unsigned char* dst, Luau::RecordFormat::Type type, const TValue* src);
 
 inline void luaRecord_index(lua_State* L, TValue* dst, const TValue* array, double index)
 {
@@ -28,6 +49,8 @@ inline void luaRecord_index(lua_State* L, TValue* dst, const TValue* array, doub
 // A different layout at the same call site is guarded by field name.
 inline int luaRecord_slot(lua_State* L, const TValue* row, const TString* name, unsigned prediction)
 {
+    if (row->extra[0] <= kRecordView)
+        return luaRecord_lane(L, row, name);
     LuauRecord* r = recordvalue(row);
     if (unsigned(row->extra[0]) >= r->count)
         luaG_runerror(L, "expected a record row");
@@ -64,6 +87,12 @@ inline void luaRecord_store(lua_State* L, unsigned char* dst, double n)
 
 inline void luaRecord_read(lua_State* L, TValue* dst, const TValue* row, unsigned slot)
 {
+    if (row->extra[0] <= kRecordView)
+    {
+        double value = luaRecord_readLane(row, slot);
+        setnvalue(dst, value);
+        return;
+    }
     const RecordField& f = recordvalue(row)->field[slot];
     const unsigned char* src = luaRecord_address(row, f);
     switch (f.type)
@@ -102,11 +131,19 @@ inline void luaRecord_read(lua_State* L, TValue* dst, const TValue* row, unsigne
     case Luau::RecordFormat::F64:
         setnvalue(dst, luaRecord_load<double>(src));
         return;
+    default:
+        unsigned offset = unsigned(src - recordvalue(row)->data);
+        LUAU_ASSERT((offset & kRecordViewMask) == 0 && f.type >= Luau::RecordFormat::Vec2f);
+        *dst = *row;
+        dst->extra[0] = kRecordView - int(offset | unsigned(f.type - Luau::RecordFormat::Vec2f));
+        return;
     }
 }
 
 inline void luaRecord_write(lua_State* L, const TValue* row, unsigned slot, const TValue* src)
 {
+    if (row->extra[0] <= kRecordView)
+        return luaRecord_writeLane(L, row, slot, src);
     const RecordField& f = recordvalue(row)->field[slot];
     unsigned char* dst = luaRecord_address(row, f);
     if (f.type == Luau::RecordFormat::Vec3)
@@ -118,6 +155,8 @@ inline void luaRecord_write(lua_State* L, const TValue* row, unsigned slot, cons
         memcpy(dst, packed, sizeof(packed));
         return;
     }
+    if (f.type >= Luau::RecordFormat::Vec2f)
+        return luaRecord_writeVector(L, dst, f.type, src);
     if (f.type == Luau::RecordFormat::Bool)
     {
         if (!ttisboolean(src))

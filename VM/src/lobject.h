@@ -324,6 +324,7 @@ struct RecordField
 
 // A factory's hidden upvalue owns trailing descriptors. Arrays retain it and
 // own trailing bytes. A row is the array TValue with its index in extra[0].
+// Negative extra values identify arrays, schemas and vector views (lrecord.h).
 struct LuauRecord
 {
     CommonHeader;

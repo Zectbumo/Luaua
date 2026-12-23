@@ -47,9 +47,32 @@ The conformance case enables records for its own scope. It checks the script and
 | i32, u32 | 4 | 4 | Number in signed or unsigned range |
 | f32, f64 | 4, 8 | 4, 8 | Number rounded to storage precision |
 | bool | 1 | 1 | Boolean |
-| vec3f | 12 | 16 | Three vector lanes stored as f32 |
+| vec2f, vec2i, vec2u | 8 | 8 | View with x, y |
+| vec3f | 12 | 16 | Built-in vector value with three f32 lanes |
+| vec3i, vec3u | 12 | 16 | View with x, y, z |
+| vec4f, vec4i, vec4u | 16 | 16 | View with x, y, z, w |
 
 Integer storage rejects fractions and overflow. The array starts on a 16-byte boundary. Each field starts at the next aligned offset in declaration order. Round the stride up to the largest field alignment. The example uses offsets 0, 12, 16 and 28 with stride 32. Storage uses host byte order. Verify the consumer's alignment and format rules before sharing bytes.
+
+## Vector fields
+
+The suffixes `f`, `i` and `u` select f32, i32 and u32 lanes. A vector counts as one field, including on a three-lane build. The VM inserts alignment gaps and tail padding. A scalar can immediately follow any three-lane field at byte 12.
+
+```luau
+local Sprite = record.define({{"uv", "vec2f"}, {"tint", "vec4f"}, {"ids", "vec2u"}})
+local sprites = Sprite.create(2)
+local first = sprites[0]
+first.tint = {x = 1, y = 0.5, z = 0, w = 1}
+local color = first.tint
+color.w *= 0.5
+first.ids.y = 4294967295
+sprites[1].tint = color
+assert(first.tint.w == 0.5 and first.ids.y == 4294967295)
+```
+
+`vec3f` retains its built-in vector arithmetic and value semantics. The other formats return allocation-free views into the array so four lanes and exact 32-bit integers work on the default VM. Read or update their named components individually. Arithmetic works on components. A view keeps the array alive and compares by array and field location.
+
+Assigning a view to a field copies its lanes. The widths must match and the target's range checks apply. You can also assign a table with the required numeric components. The VM reads its raw fields and validates every component before modifying storage. The analyzer models a view by its named numeric properties. Table operations such as iteration and whole-vector arithmetic are outside the view API.
 
 ## Embedding and native compilation
 
