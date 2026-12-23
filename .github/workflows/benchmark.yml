@@ -3,7 +3,7 @@ name: benchmark
 on:
   push:
     branches:
-      - master
+      - main
     paths-ignore:
       - "docs/**"
       - "papers/**"
@@ -15,8 +15,6 @@ jobs:
     strategy:
       matrix:
         os: [ubuntu-22.04]
-        benchResultsRepo:
-          - { name: "luau-lang/benchmark-data", branch: "main" }
 
     runs-on: ${{ matrix.os }}
     steps:
@@ -84,21 +82,13 @@ jobs:
           valgrind --tool=callgrind ./luau-compile --codegennull -O2 bench/other/regex.lua 2>&1 | filter regex-O2-codegen | tee -a compile-output.txt
           valgrind --tool=callgrind ./luau-compile --codegennull -O2 -t1 bench/other/regex.lua 2>&1 | filter regex-O2-t1-codegen | tee -a compile-output.txt
 
-      - name: Checkout benchmark results
-        uses: actions/checkout@v3
-        with:
-          repository: ${{ matrix.benchResultsRepo.name }}
-          ref: ${{ matrix.benchResultsRepo.branch }}
-          token: ${{ secrets.BENCH_GITHUB_TOKEN }}
-          path: "./gh-pages"
-
       - name: Store results (bench)
         uses: Roblox/rhysd-github-action-benchmark@v-luau
         with:
           name: callgrind clang
           tool: "benchmarkluau"
           output-file-path: ./bench-output.txt
-          external-data-json-path: ./gh-pages/bench.json
+          external-data-json-path: ./benchmark-results/bench.json
 
       - name: Store results (bench-codegen)
         uses: Roblox/rhysd-github-action-benchmark@v-luau
@@ -106,7 +96,7 @@ jobs:
           name: callgrind codegen
           tool: "benchmarkluau"
           output-file-path: ./bench-codegen-output.txt
-          external-data-json-path: ./gh-pages/bench-codegen.json
+          external-data-json-path: ./benchmark-results/bench-codegen.json
 
       - name: Store results (bench-gcc)
         uses: Roblox/rhysd-github-action-benchmark@v-luau
@@ -114,7 +104,7 @@ jobs:
           name: callgrind gcc
           tool: "benchmarkluau"
           output-file-path: ./bench-gcc-output.txt
-          external-data-json-path: ./gh-pages/bench-gcc.json
+          external-data-json-path: ./benchmark-results/bench-gcc.json
 
       - name: Store results (analyze)
         uses: Roblox/rhysd-github-action-benchmark@v-luau
@@ -122,7 +112,7 @@ jobs:
           name: luau-analyze
           tool: "benchmarkluau"
           output-file-path: ./analyze-output.txt
-          external-data-json-path: ./gh-pages/analyze.json
+          external-data-json-path: ./benchmark-results/analyze.json
 
       - name: Store results (compile)
         uses: Roblox/rhysd-github-action-benchmark@v-luau
@@ -130,16 +120,13 @@ jobs:
           name: luau-compile
           tool: "benchmarkluau"
           output-file-path: ./compile-output.txt
-          external-data-json-path: ./gh-pages/compile.json
+          external-data-json-path: ./benchmark-results/compile.json
 
-      - name: Push benchmark results
-        if: github.event_name == 'push'
-        run: |
-          echo "Pushing benchmark results..."
-          cd gh-pages
-          git config user.name github-actions
-          git config user.email github@users.noreply.github.com
-          git add *.json
-          git commit -m "Add benchmarks results for ${{ github.sha }}"
-          git push
-          cd ..
+      - name: Upload benchmark results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-results
+          path: |
+            benchmark-results/*.json
+            *-output.txt
