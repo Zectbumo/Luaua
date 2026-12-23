@@ -15,12 +15,15 @@
 #include "NativeState.h"
 
 #include "lstate.h"
+#include "lrecord.h"
 #include "lgc.h"
 
 LUAU_FASTFLAG(LuauCodegenMultiLaneDot)
 LUAU_FASTFLAG(LuauCodegenBufferMergeStrict)
 LUAU_FASTFLAG(DebugLuauUserDefinedClassesRuntime)
 LUAU_FASTFLAGVARIABLE(LuauCodegenTruthyRestore)
+LUAU_FASTFLAG(DebugLuauRecords)
+LUAU_FASTFLAGVARIABLE(DebugLuauRecordHelpersOnly)
 
 namespace Luau
 {
@@ -48,6 +51,96 @@ IrLoweringX64::IrLoweringX64(LogBuilder* logger, AssemblyBuilderX64& build, Modu
     );
 
     build.align(kFunctionAlignment, X64::AlignmentDataX64::Ud2);
+}
+
+// Keep the common table path unchanged. At the helper call site, preserve
+// live registers on both paths so a successful guard can skip the call.
+static void emitRecordIndex(AssemblyBuilderX64& build, int dst, int array, int key, Label& slow)
+{
+    build.cmp(luauRegTag(array), LUA_TRECORD);
+    build.jcc(ConditionX64::NotEqual, slow);
+    build.cmp(luauRegExtra(array), -1);
+    build.jcc(ConditionX64::NotEqual, slow);
+    build.cmp(luauRegTag(key), LUA_TNUMBER);
+    build.jcc(ConditionX64::NotEqual, slow);
+    build.vmovsd(xmm0, luauRegValue(key));
+    convertNumberToIndexOrJump(build, xmm1, xmm0, ecx, slow);
+    if constexpr (kRecordBase != 0)
+        build.sub(ecx, kRecordBase);
+    build.mov(rax, luauRegValue(array));
+    build.cmp(ecx, dword[rax + offsetof(LuauRecord, count)]);
+    build.jcc(ConditionX64::AboveEqual, slow);
+    build.mov(luauRegValue(dst), rax);
+    build.mov(luauRegExtra(dst), ecx);
+    build.mov(luauRegTag(dst), LUA_TRECORD);
+}
+
+static void emitRecordField(AssemblyBuilderX64& build, int pc, int value, int row, int key, bool write, Label& slow)
+{
+    build.cmp(luauRegTag(row), LUA_TRECORD);
+    build.jcc(ConditionX64::NotEqual, slow);
+    build.mov(rax, luauRegValue(row));
+    build.mov(ecx, luauRegExtra(row));
+    // Negative sentinels identify non-rows. Row indices were checked on
+    // construction and neither the allocation nor its extent can change.
+    build.cmp(ecx, 0);
+    build.jcc(ConditionX64::Less, slow);
+
+    // The cache is shared with other layouts and tables. Never embed a GC
+    // address, or trust an ordinal without checking the interned key.
+    build.mov(rdx, sCode);
+    build.movzx(edx, byte[rdx + pc * sizeof(Instruction) + kOffsetOfInstructionC]);
+    build.cmp(dl, byte[rax + offsetof(LuauRecord, fields)]);
+    build.jcc(ConditionX64::AboveEqual, slow);
+    build.imul(edx, edx, sizeof(RecordField));
+    build.add(rdx, qword[rax + offsetof(LuauRecord, field)]);
+    build.mov(r8, luauConstantValue(key));
+    build.cmp(r8, qword[rdx + offsetof(RecordField, name)]);
+    build.jcc(ConditionX64::NotEqual, slow);
+
+    build.imul(ecx, dword[rax + offsetof(LuauRecord, stride)]);
+    build.add(ecx, dword[rdx + offsetof(RecordField, offset)]);
+    build.add(rcx, qword[rax + offsetof(LuauRecord, data)]);
+    static_assert(sizeof(Luau::RecordFormat::Type) == 4);
+    Label scalar, done;
+    build.cmp(dword[rdx + offsetof(RecordField, type)], Luau::RecordFormat::Vec3);
+    build.jcc(ConditionX64::NotEqual, scalar);
+    // A vector is exactly twelve bytes. Never touch the adjacent lane.
+    if (write)
+    {
+        build.cmp(luauRegTag(value), LUA_TVECTOR);
+        build.jcc(ConditionX64::NotEqual, slow);
+        build.mov(rax, luauRegValue(value));
+        build.mov(edx, luauRegExtra(value));
+        build.mov(qword[rcx], rax);
+        build.mov(dword[rcx + 8], edx);
+    }
+    else
+    {
+        build.mov(rax, qword[rcx]);
+        build.mov(edx, dword[rcx + 8]);
+        build.mov(luauRegValue(value), rax);
+        build.mov(luauRegExtra(value), edx);
+        build.mov(luauRegTag(value), LUA_TVECTOR);
+    }
+    build.jmp(done);
+    build.setLabel(scalar);
+    build.cmp(dword[rdx + offsetof(RecordField, type)], Luau::RecordFormat::F32);
+    build.jcc(ConditionX64::NotEqual, slow);
+    if (write)
+    {
+        build.cmp(luauRegTag(value), LUA_TNUMBER);
+        build.jcc(ConditionX64::NotEqual, slow);
+        build.vcvtsd2ss(xmm0, xmm0, luauRegValue(value));
+        build.vmovss(dword[rcx], xmm0);
+    }
+    else
+    {
+        build.vcvtss2sd(xmm0, xmm0, dword[rcx]);
+        build.vmovsd(luauRegValue(value), xmm0);
+        build.mov(luauRegTag(value), LUA_TNUMBER);
+    }
+    build.setLabel(done);
 }
 
 void IrLoweringX64::lowerInst(IrInst& inst, uint32_t index, const IrBlock& next)
@@ -2210,7 +2303,18 @@ void IrLoweringX64::lowerInst(IrInst& inst, uint32_t index, const IrBlock& next)
     case IrCmd::GET_TABLE:
         if (OP_C(inst).kind == IrOpKind::VmReg)
         {
+            Label slow, done;
+            bool specialize = FFlag::DebugLuauRecords && !FFlag::DebugLuauRecordHelpersOnly;
+            if (specialize)
+            {
+                regs.preserveAndFreeInstValues();
+                emitRecordIndex(build, vmRegOp(OP_A(inst)), vmRegOp(OP_B(inst)), vmRegOp(OP_C(inst)), slow);
+                build.jmp(done);
+                build.setLabel(slow);
+            }
             callGetTable(regs, build, vmRegOp(OP_B(inst)), luauRegAddress(vmRegOp(OP_C(inst))), vmRegOp(OP_A(inst)));
+            if (specialize)
+                build.setLabel(done);
         }
         else if (OP_C(inst).kind == IrOpKind::Constant)
         {
@@ -2929,19 +3033,27 @@ void IrLoweringX64::lowerInst(IrInst& inst, uint32_t index, const IrBlock& next)
         emitFallback(regs, build, offsetof(NativeContext, executeSETGLOBAL), uintOp(OP_A(inst)));
         break;
     case IrCmd::FALLBACK_GETTABLEKS:
-        CODEGEN_ASSERT(OP_B(inst).kind == IrOpKind::VmReg);
-        CODEGEN_ASSERT(OP_C(inst).kind == IrOpKind::VmReg);
-        CODEGEN_ASSERT(OP_D(inst).kind == IrOpKind::VmConst);
-
-        emitFallback(regs, build, offsetof(NativeContext, executeGETTABLEKS), uintOp(OP_A(inst)));
-        break;
     case IrCmd::FALLBACK_SETTABLEKS:
+    {
         CODEGEN_ASSERT(OP_B(inst).kind == IrOpKind::VmReg);
         CODEGEN_ASSERT(OP_C(inst).kind == IrOpKind::VmReg);
         CODEGEN_ASSERT(OP_D(inst).kind == IrOpKind::VmConst);
-
-        emitFallback(regs, build, offsetof(NativeContext, executeSETTABLEKS), uintOp(OP_A(inst)));
+        bool write = inst.cmd == IrCmd::FALLBACK_SETTABLEKS;
+        int pc = uintOp(OP_A(inst));
+        Label slow, done;
+        bool specialize = FFlag::DebugLuauRecords && !FFlag::DebugLuauRecordHelpersOnly && !LUA_VECTOR_DOUBLE && LUA_VECTOR_SIZE == 3;
+        if (specialize)
+        {
+            regs.preserveAndFreeInstValues();
+            emitRecordField(build, pc, vmRegOp(OP_B(inst)), vmRegOp(OP_C(inst)), vmConstOp(OP_D(inst)), write, slow);
+            build.jmp(done);
+            build.setLabel(slow);
+        }
+        emitFallback(regs, build, write ? offsetof(NativeContext, executeSETTABLEKS) : offsetof(NativeContext, executeGETTABLEKS), pc);
+        if (specialize)
+            build.setLabel(done);
         break;
+    }
     case IrCmd::FALLBACK_NAMECALL:
         CODEGEN_ASSERT(OP_B(inst).kind == IrOpKind::VmReg);
         CODEGEN_ASSERT(OP_C(inst).kind == IrOpKind::VmReg);

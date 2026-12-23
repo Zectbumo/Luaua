@@ -4,6 +4,7 @@
 #include "lclass.h"
 #include "lobject.h"
 #include "lvm.h"
+#include "lrecord.h"
 
 #include "lbuiltins.h"
 #include "lbytecode.h"
@@ -633,6 +634,16 @@ const Instruction* executeGETTABLEKS(lua_State* L, const Instruction* pc, StkId 
     TValue* kv = VM_KV(aux);
     LUAU_ASSERT(ttisstring(kv));
 
+    if (ttisrecord(rb))
+    {
+        VM_PROTECT_PC();
+        int slot = luaRecord_slot(L, rb, tsvalue(kv), LUAU_INSN_C(insn));
+        if (slot != LUAU_INSN_C(insn))
+            VM_PATCH_C(pc - 2, slot);
+        luaRecord_read(L, ra, rb, slot);
+        return pc;
+    }
+
     // fast-path: built-in table
     if (ttistable(rb))
     {
@@ -844,6 +855,16 @@ const Instruction* executeSETTABLEKS(lua_State* L, const Instruction* pc, StkId 
 
     TValue* kv = VM_KV(aux);
     LUAU_ASSERT(ttisstring(kv));
+
+    if (ttisrecord(rb))
+    {
+        VM_PROTECT_PC();
+        int slot = luaRecord_slot(L, rb, tsvalue(kv), LUAU_INSN_C(insn));
+        if (slot != LUAU_INSN_C(insn))
+            VM_PATCH_C(pc - 2, slot);
+        luaRecord_write(L, rb, slot, ra);
+        return pc;
+    }
 
     // fast-path: built-in table
     if (ttistable(rb))
