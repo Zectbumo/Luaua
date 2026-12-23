@@ -69,6 +69,7 @@ LUAU_FASTFLAG(DebugLuauForceOldSolver)
 LUAU_FASTFLAG(LuauBufferVectorLibrary)
 LUAU_FASTFLAG(LuauBufferVectorFastcalls)
 LUAU_FASTFLAG(DebugLuauUserDefinedClasses)
+LUAU_FASTFLAG(DebugLuauRecords)
 LUAU_FASTFLAG(DebugLuauUserDefinedClassesRuntime)
 LUAU_FASTFLAG(LuauGcTraceUdata)
 LUAU_DYNAMIC_FASTFLAG(LuauGcHeapShrinkFix)
@@ -1365,6 +1366,51 @@ TEST_CASE("RejectsUnmarkedLuauBytecode")
     CHECK(result != 0);
     REQUIRE(lua_isstring(state.get(), -1));
     CHECK(std::string(lua_tostring(state.get(), -1)).find("bytecode dialect mismatch") != std::string::npos);
+}
+
+TEST_CASE("RecordArrays")
+{
+    ScopedFastFlag enableRecords{FFlag::DebugLuauRecords, true};
+    StateRef state = runConformance("records.luau");
+    lua_State* L = state.get();
+    lua_getglobal(L, "recordArray");
+    unsigned count = 0, stride = 0, fields = 0;
+    const void* data = lua_torecordarray(L, -1, &count, &stride, &fields);
+    REQUIRE(data);
+    REQUIRE(count == 10000);
+    REQUIRE(stride == 32);
+    REQUIRE(fields == 4);
+    CHECK(uintptr_t(data) % 16 == 0);
+    const char* names[] = {"position", "health", "velocity", "id"};
+    const char* formats[] = {"vec3f", "f32", "vec3f", "u32"};
+    const unsigned offsets[] = {0, 12, 16, 28};
+    for (unsigned i = 0; i < fields; ++i)
+    {
+        const char* format = nullptr;
+        unsigned offset = 0;
+        const char* name = lua_recordfield(L, -1, i, &format, &offset);
+        REQUIRE(name);
+        REQUIRE(format);
+        CHECK(std::string(name) == names[i]);
+        CHECK(std::string(format) == formats[i]);
+        CHECK(offset == offsets[i]);
+    }
+    CHECK(!lua_recordfield(L, -1, fields, nullptr, nullptr));
+    lua_gc(L, LUA_GCCOLLECT, 0);
+    CHECK(data == lua_torecordarray(L, -1, nullptr, nullptr, nullptr));
+    const char* last = static_cast<const char*>(data) + stride * (count - 1);
+    uint32_t id = 0;
+    memcpy(&id, last + offsets[3], sizeof(id));
+    CHECK(id == UINT32_MAX);
+    lua_pushnumber(L, count - 1);
+    lua_gettable(L, -2);
+    CHECK(!lua_torecordarray(L, -1, nullptr, nullptr, nullptr));
+    CHECK(lua_topointer(L, -1) == last);
+    lua_pushnumber(L, 12.5);
+    lua_setfield(L, -2, "health");
+    float health = 0;
+    memcpy(&health, last + offsets[1], sizeof(health));
+    CHECK(health == 12.5f);
 }
 
 TEST_CASE("Buffers")
