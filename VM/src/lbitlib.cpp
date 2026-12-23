@@ -71,36 +71,15 @@ static int b_not(lua_State* L)
     return 1;
 }
 
-static int b_shift(lua_State* L, b_uint r, int i)
+static int b_shift(lua_State* L, b_uint r, int i, bool right)
 {
-    if (i < 0)
-    { // shift right?
-        if (FFlag::LuauNoOverflows)
-        {
-            unsigned shift = negate(i);
-            r = trim(r);
-            if (shift >= NBITS)
-                r = 0;
-            else
-                r >>= shift;
-        }
-        else
-        {
-            i = -i;
-            r = trim(r);
-            if (i >= NBITS)
-                r = 0;
-            else
-                r >>= i;
-        }
-    }
+    // Check the original count first because negating INT_MIN would overflow.
+    if (i <= -NBITS || i >= NBITS)
+        r = 0;
     else
-    { // shift left
-        if (i >= NBITS)
-            r = 0;
-        else
-            r <<= i;
-        r = trim(r);
+    {
+        int shift = right ? -i : i;
+        r = shift < 0 ? r >> -shift : r << shift;
     }
     lua_pushunsigned(L, r);
     return 1;
@@ -108,12 +87,12 @@ static int b_shift(lua_State* L, b_uint r, int i)
 
 static int b_lshift(lua_State* L)
 {
-    return b_shift(L, luaL_checkunsigned(L, 1), luaL_checkinteger(L, 2));
+    return b_shift(L, luaL_checkunsigned(L, 1), luaL_checkinteger(L, 2), /* right */ false);
 }
 
 static int b_rshift(lua_State* L)
 {
-    return b_shift(L, luaL_checkunsigned(L, 1), FFlag::LuauNoOverflows ? negate(luaL_checkinteger(L, 2)) : -luaL_checkinteger(L, 2));
+    return b_shift(L, luaL_checkunsigned(L, 1), luaL_checkinteger(L, 2), /* right */ true);
 }
 
 static int b_arshift(lua_State* L)
@@ -121,7 +100,7 @@ static int b_arshift(lua_State* L)
     b_uint r = luaL_checkunsigned(L, 1);
     int i = luaL_checkinteger(L, 2);
     if (i < 0 || !(r & ((b_uint)1 << (NBITS - 1))))
-        return b_shift(L, r, FFlag::LuauNoOverflows ? negate(i) : -i);
+        return b_shift(L, r, i, /* right */ true);
     else
     { // arithmetic shift for 'negative' number
         if (i >= NBITS)
