@@ -12,6 +12,7 @@
 #include "Luau/Frontend.h"
 #include "Luau/Module.h"
 #include "Luau/NotNull.h"
+#include "Luau/RecordFormats.h"
 #include "Luau/Subtyping.h"
 #include "Luau/Symbol.h"
 #include "Luau/Type.h"
@@ -27,6 +28,7 @@
 
 LUAU_FASTFLAG(LuauCyclicRequireTypeInference)
 LUAU_FASTFLAG(LuauDoesCallErrorUnwrapsGroups)
+LUAU_FASTFLAG(DebugLuauRecords)
 
 /** FIXME: Many of these type definitions are not quite completely accurate.
  *
@@ -68,6 +70,81 @@ struct MagicAssert final : MagicFunction
         WithPredicate<TypePackId>
     ) override;
     bool infer(const MagicFunctionCallContext& ctx) override;
+};
+
+// A structural editor view only. The runtime never consumes these types.
+struct MagicRecordDefine final : MagicFunction
+{
+    TypeId vectorType;
+
+    explicit MagicRecordDefine(TypeId vectorType)
+        : vectorType(vectorType)
+    {
+    }
+
+    std::optional<WithPredicate<TypePackId>> handleOldSolver(
+        TypeChecker&, const std::shared_ptr<Scope>&, const AstExprCall&, WithPredicate<TypePackId>
+    ) override
+    {
+        return std::nullopt;
+    }
+
+    bool infer(const MagicFunctionCallContext& context) override
+    {
+        if (context.callSite->self || context.callSite->args.size != 1)
+            return false;
+        auto fields = context.callSite->args.data[0]->as<AstExprTable>();
+        if (!fields)
+            return false;
+
+        auto reject = [&](Location location, const char* message)
+        {
+            if (FFlag::LuauCyclicRequireTypeInference)
+                context.solver->reportError(GenericError{message}, location, *context.constraint->moduleName);
+            else
+                context.solver->DEPRECATED_reportError(TypeError{location, GenericError{message}});
+            return false;
+        };
+        if (!fields->items.size || fields->items.size > kMaxRecordFields)
+            return reject(fields->location, "Invalid record field count");
+
+        TypeId number = context.solver->builtinTypes->numberType;
+        TableType::Props props;
+        for (const auto& item : fields->items)
+        {
+            auto pair = item.value->as<AstExprTable>();
+            if (item.key || !pair || pair->items.size != 2 || pair->items.data[0].key || pair->items.data[1].key)
+                return false;
+            auto name = pair->items.data[0].value->as<AstExprConstantString>();
+            auto kind = pair->items.data[1].value->as<AstExprConstantString>();
+            if (!name || !kind)
+                return false;
+            if (!name->value.size || memchr(name->value.data, 0, name->value.size))
+                return reject(name->location, "Invalid record field name");
+            RecordFormat::Type format;
+            if (!findRecordFormat(kind->value.data, kind->value.size, format))
+                return reject(kind->location, "Unsupported record field type");
+
+            TypeId type = number;
+            if (format == RecordFormat::Vec3)
+                type = vectorType;
+            else if (format == RecordFormat::Bool)
+                type = context.solver->builtinTypes->booleanType;
+
+            Property prop = Property::rw(type);
+            prop.location = name->location;
+            if (!props.emplace(std::string(name->value.data, name->value.size), prop).second)
+                return reject(name->location, "Duplicate record field name");
+        }
+
+        TypeArena& arena = *context.solver->arena;
+        TypeId row = arena.addType(TableType{props, std::nullopt, {}, TableState::Sealed});
+        TypeId array = arena.addType(TableType{{}, TableIndexer(number, row, true), {}, TableState::Sealed});
+        TypeId create = makeFunction(arena, std::nullopt, {number}, {array});
+        TypeId factory = arena.addType(TableType{{{"create", Property::readonly(create)}}, std::nullopt, {}, TableState::Sealed});
+        asMutable(context.result)->ty.emplace<BoundTypePack>(arena.addTypePack({factory}));
+        return true;
+    }
 };
 
 struct MagicPack final : MagicFunction
@@ -522,6 +599,14 @@ void registerBuiltinGlobals(Frontend& frontend, GlobalTypes& globals, bool typeC
         attachMagicFunction(*ttv->props["pack"].readTy, std::make_shared<MagicPack>());
         attachMagicFunction(*ttv->props["clone"].readTy, std::make_shared<MagicClone>());
         attachMagicFunction(*ttv->props["freeze"].readTy, std::make_shared<MagicFreeze>());
+    }
+
+    if (FFlag::DebugLuauRecords && frontend.getLuauSolverMode() == SolverMode::New)
+    {
+        auto library = get<TableType>(getGlobalBinding(globals, "record"));
+        auto vector = globals.globalScope->exportedTypeBindings.find("vector");
+        if (library && vector != globals.globalScope->exportedTypeBindings.end())
+            attachMagicFunction(*library->props.at("define").readTy, std::make_shared<MagicRecordDefine>(vector->second.type));
     }
 
     TypeId requireTy = getGlobalBinding(globals, "require");

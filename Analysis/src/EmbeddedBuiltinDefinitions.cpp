@@ -6,6 +6,7 @@
 #include <string_view>
 
 LUAU_FASTFLAG(LuauBufferVectorLibrary)
+LUAU_FASTFLAG(DebugLuauRecords)
 LUAU_FASTFLAG(DebugLuauUserDefinedClasses)
 LUAU_FASTFLAGVARIABLE(LuauEZAddBuiltins)
 LUAU_FASTFLAGVARIABLE(LuauNarrowSelectSignature)
@@ -453,11 +454,12 @@ std::string buildBuiltinTypeDefinitions();
 
 std::string getBuiltinDefinitionSource()
 {
+    std::string result;
     if (FFlag::LuauEZAddBuiltins)
-        return buildBuiltinTypeDefinitions();
+        result = buildBuiltinTypeDefinitions();
     else
     {
-        std::string result = kBuiltinDefinitionBaseSrc;
+        result = kBuiltinDefinitionBaseSrc;
 
         result += kBuiltinDefinitionBit32Src;
         result += kBuiltinDefinitionMathSrc;
@@ -477,9 +479,15 @@ std::string getBuiltinDefinitionSource()
         {
             result += kBuiltinDefinitionClassSrc;
         }
-
-        return result;
     }
+
+    if (FFlag::DebugLuauRecords)
+        result += R"BUILTIN_SRC(
+declare record: {
+    define: (fields: {{string}}) -> { read create: (count: number) -> { read [number]: any } },
+}
+)BUILTIN_SRC";
+    return result;
 }
 
 // TODO: split into separate tagged unions when the new solver can appropriately handle that.
