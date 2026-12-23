@@ -93,6 +93,7 @@ enum lua_Type
     LUA_TBUFFER,
     LUA_TCLASS,
     LUA_TOBJECT,
+    LUA_TRECORD,
 
     // When vector components are 'double', it is a GCObject with heap-allocated data
 #if LUA_VECTOR_DOUBLE == 1
@@ -186,6 +187,11 @@ LUA_API void* lua_touserdatatagged(lua_State* L, int idx, int tag);
 LUA_API int lua_userdatatag(lua_State* L, int idx);
 LUA_API int lua_lightuserdatatag(lua_State* L, int idx);
 LUA_API lua_State* lua_tothread(lua_State* L, int idx);
+// Borrowed read-only views. Keep the array rooted and exclude concurrent writes.
+// Field ordinals and byte offsets are zero-based. Returns NULL for non-arrays or invalid ordinals.
+LUA_API const void* lua_torecordarray(lua_State* L, int idx, unsigned* count, unsigned* stride, unsigned* fields);
+LUA_API const char* lua_recordfield(lua_State* L, int idx, unsigned ordinal, const char** type, unsigned* offset);
+
 LUA_API void* lua_tobuffer(lua_State* L, int idx, size_t* len);
 LUA_API const void* lua_topointer(lua_State* L, int idx);
 

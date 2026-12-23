@@ -35,6 +35,7 @@ const char* const luaT_typenames[] = {
     "buffer",
     "class",
     "object",
+    "record",
 
 #if LUA_VECTOR_DOUBLE == 1
     "vector",

@@ -10,6 +10,7 @@ target_sources(Luau.Common PRIVATE
     Common/include/Luau/ExperimentalFlags.h
     Common/include/Luau/HashUtil.h
     Common/include/Luau/InsertionOrderedMap.h
+    Common/include/Luau/RecordFormats.h
     Common/include/Luau/SmallVector.h
     Common/include/Luau/StringUtils.h
     Common/include/Luau/TimeTrace.h
@@ -405,6 +406,7 @@ target_sources(Luau.VM PRIVATE
     VM/src/lmem.cpp
     VM/src/lnumprint.cpp
     VM/src/lobject.cpp
+    VM/src/lrecord.cpp
     VM/src/loslib.cpp
     VM/src/lperf.cpp
     VM/src/lstate.cpp
@@ -435,6 +437,7 @@ target_sources(Luau.VM PRIVATE
     VM/src/lmem.h
     VM/src/lnumutils.h
     VM/src/lobject.h
+    VM/src/lrecord.h
     VM/src/lstate.h
     VM/src/lstring.h
     VM/src/ltable.h

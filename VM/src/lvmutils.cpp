@@ -4,6 +4,7 @@
 #include "lfunc.h"
 #include "lvm.h"
 
+#include "lrecord.h"
 #include "lstate.h"
 #include "lstring.h"
 #include "ltable.h"
@@ -196,6 +197,16 @@ void luaV_gettable(lua_State* L, const TValue* t, TValue* key, StkId val)
 
             // t isn't a table, so see if it has an INDEX meta-method to look up the key with
         }
+        else if (ttisrecord(t))
+        {
+            if (ttisnumber(key))
+                luaRecord_index(L, val, t, nvalue(key));
+            else if (ttisstring(key))
+                luaRecord_read(L, val, t, luaRecord_slot(L, t, tsvalue(key), 0));
+            else
+                luaG_runerror(L, "expected record index or field");
+            return;
+        }
         else if (LUAU_UNLIKELY(FFlag::DebugLuauUserDefinedClassesRuntime && ttisobject(t)))
         {
             LuauObject* inst = objectvalue(t);
@@ -281,6 +292,13 @@ void luaV_settable(lua_State* L, const TValue* t, TValue* key, StkId val)
             }
 
             // fallthrough to metamethod
+        }
+        else if (ttisrecord(t))
+        {
+            if (!ttisstring(key))
+                luaG_runerror(L, "record rows cannot be replaced");
+            luaRecord_write(L, t, luaRecord_slot(L, t, tsvalue(key), 0), val);
+            return;
         }
         else if (LUAU_UNLIKELY(FFlag::DebugLuauUserDefinedClassesRuntime && ttisobject(t)))
         {
@@ -424,6 +442,8 @@ int luaV_equalval(lua_State* L, const TValue* t1, const TValue* t2)
         return luai_veceq(vvalue(t1), vvalue(t2));
     case LUA_TBOOLEAN:
         return bvalue(t1) == bvalue(t2); // true must be 1 !!
+    case LUA_TRECORD:
+        return recordequal(t1, t2);
     case LUA_TLIGHTUSERDATA:
         return pvalue(t1) == pvalue(t2) && lightuserdatatag(t1) == lightuserdatatag(t2);
     case LUA_TUSERDATA:
@@ -689,6 +709,11 @@ void luaV_dolen(lua_State* L, StkId ra, const TValue* rb)
     const TValue* tm = NULL;
     switch (ttype(rb))
     {
+    case LUA_TRECORD:
+        if (rb->extra[0] != -1)
+            luaG_typeerror(L, rb, "get length of");
+        setnvalue(ra, recordvalue(rb)->count);
+        return;
     case LUA_TTABLE:
     {
         LuaTable* h = hvalue(rb);

@@ -5,6 +5,7 @@
 
 #include <stdlib.h>
 
+LUAU_FASTFLAGVARIABLE(DebugLuauRecords)
 LUAU_FASTFLAG(DebugLuauUserDefinedClassesRuntime)
 
 static const luaL_Reg lualibs[] = {
@@ -28,6 +29,13 @@ void luaL_openlibs(lua_State* L)
     {
         lua_pushcfunction(L, lib->func, NULL);
         lua_pushstring(L, lib->name);
+        lua_call(L, 1, 0);
+    }
+
+    if (FFlag::DebugLuauRecords)
+    {
+        lua_pushcfunction(L, luaopen_record, NULL);
+        lua_pushstring(L, LUA_RECORDLIBNAME);
         lua_call(L, 1, 0);
     }
 

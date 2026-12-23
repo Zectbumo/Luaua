@@ -5,6 +5,7 @@
 #include "lua.h"
 #include "lcommon.h"
 #include "lbytecode.h"
+#include "Luau/RecordFormats.h"
 
 /*
 ** Union of all collectible objects
@@ -76,6 +77,9 @@ typedef struct lua_TValue
 #define ttisvector(o) (ttype(o) == LUA_TVECTOR)
 #define ttisupval(o) (ttype(o) == LUA_TUPVAL)
 #define ttisclass(o) (ttype(o) == LUA_TCLASS)
+#define ttisrecord(o) (ttype(o) == LUA_TRECORD)
+#define recordvalue(o) check_exp(ttisrecord(o), &(o)->value.gc->record)
+#define recordequal(a, b) (gcvalue(a) == gcvalue(b) && (a)->extra[0] == (b)->extra[0])
 #define ttisobject(o) (ttype(o) == LUA_TOBJECT)
 
 // Macros to access values
@@ -310,6 +314,25 @@ typedef struct Udata
     // while the alignment is only 8 here, for sizes starting at 16 bytes, 16 byte alignment is provided
     alignas(8) char data[1];
 } Udata;
+
+struct RecordField
+{
+    TString* name;
+    Luau::RecordFormat::Type type;
+    unsigned offset;
+};
+
+// A factory's hidden upvalue owns trailing descriptors. Arrays retain it and
+// own trailing bytes. A row is the array TValue with its index in extra[0].
+struct LuauRecord
+{
+    CommonHeader;
+    uint8_t fields;
+    unsigned bytes, count, stride;
+    LuauRecord* schema;
+    const RecordField* field;
+    unsigned char* data;
+};
 
 typedef struct LuauBuffer
 {

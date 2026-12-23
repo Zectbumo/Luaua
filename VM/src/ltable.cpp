@@ -191,6 +191,8 @@ static LuaNode* mainposition(const LuaTable* t, const TValue* key)
         return hashstr(t, tsvalue(key));
     case LUA_TBOOLEAN:
         return hashboolean(t, bvalue(key));
+    case LUA_TRECORD:
+        return hashpow2(t, unsigned(uintptr_t(gcvalue(key))) ^ unsigned(key->extra[0]));
     case LUA_TLIGHTUSERDATA:
         return hashpointer(t, pvalue(key));
     default:
@@ -280,6 +282,18 @@ LUAU_FORCEINLINE int rawequalvalue(const Obj* lhs, GCObject* rhs)
     return gcvalue(lhs) == rhs;
 }
 
+template<>
+LUAU_FORCEINLINE LuaNode* mainpositiontagged<LUA_TRECORD>(const LuaTable* t, const TValue* key)
+{
+    return mainposition(t, key);
+}
+
+template<typename Obj>
+LUAU_FORCEINLINE int rawequalvalue(const Obj* lhs, const TValue* rhs)
+{
+    return recordequal(lhs, rhs);
+}
+
 // Lookup a node in the main position of the key or look through the node chain
 template<int Tag, typename T>
 static LUAU_FORCEINLINE const TValue* chainsearchtagged(const LuaTable* t, T key, int keytag)
@@ -366,7 +380,10 @@ static int findindex(lua_State* L, LuaTable* t, StkId key)
         for (;;)
         { // check whether `key' is somewhere in the chain
             // key may be dead already, but it is ok to use it in `next'
-            if (luaO_rawequalKey(gkey(n), key) || (ttype(gkey(n)) == LUA_TDEADKEY && iscollectable(key) && gcvalue(gkey(n)) == gcvalue(key)))
+            // Dead keys retain the extra word. Different rows can share an owner and a hash bucket.
+            if (luaO_rawequalKey(gkey(n), key) ||
+                (ttype(gkey(n)) == LUA_TDEADKEY && iscollectable(key) && gcvalue(gkey(n)) == gcvalue(key) &&
+                    (!ttisrecord(key) || gkey(n)->extra[0] == key->extra[0])))
             {
                 i = cast_int(n - gnode(t, 0)); // key index in hash table
                 // hash elements are numbered after array ones
@@ -423,6 +440,9 @@ int luaH_rawfind(LuaTable* t, int startpos, StkId value)
         break;
     case LUA_TBOOLEAN:
         index = rawfindarray(t, startpos, bvalue(value), LUA_TBOOLEAN);
+        break;
+    case LUA_TRECORD:
+        index = rawfindarray(t, startpos, static_cast<const TValue*>(value), LUA_TRECORD);
         break;
     case LUA_TLIGHTUSERDATA:
         index = rawfindarray(t, startpos, LightUserdataVal{pvalue(value), lightuserdatatag(value)}, LUA_TLIGHTUSERDATA);
@@ -1047,6 +1067,8 @@ const TValue* luaH_get(LuaTable* t, const TValue* key)
     {
     case LUA_TNIL:
         return luaO_nilobject;
+    case LUA_TRECORD:
+        return chainsearchtagged<LUA_TRECORD>(t, key, LUA_TRECORD);
     case LUA_TBOOLEAN:
         return chainsearchtagged<LUA_TBOOLEAN>(t, bvalue(key), LUA_TBOOLEAN);
     case LUA_TLIGHTUSERDATA:
@@ -1089,6 +1111,8 @@ TValue* luaH_newkey(lua_State* L, LuaTable* t, const TValue* key)
         break;
     case LUA_TBOOLEAN:
         return newkeytagged<LUA_TBOOLEAN, false>(L, t, key, bvalue(key), -1);
+    case LUA_TRECORD:
+        return newkeytagged<LUA_TRECORD, false>(L, t, key, key, -1);
     case LUA_TLIGHTUSERDATA:
         return newkeytagged<LUA_TLIGHTUSERDATA, false>(L, t, key, pvalue(key), -1);
     case LUA_TNUMBER:

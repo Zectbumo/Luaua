@@ -215,6 +215,18 @@ static void validateobj(global_State* g, GCObject* o)
     case LUA_TVECTOR:
         break;
 
+    case LUA_TRECORD:
+        if (o->record.schema)
+        {
+            validateobjref(g, o, obj2gco(o->record.schema));
+        }
+        else
+        {
+            for (unsigned i = 0; i < o->record.fields; ++i)
+                validateobjref(g, o, obj2gco(o->record.field[i].name));
+        }
+        break;
+
     case LUA_TBUFFER:
         break;
 
@@ -691,6 +703,10 @@ static void dumpobj(FILE* f, GCObject* o)
     case LUA_TVECTOR:
         return; // vector data is outlined, but is a constant cost of a vector
 
+    case LUA_TRECORD:
+        fprintf(f, "{\"type\":\"record\",\"cat\":%d,\"size\":%u}", o->record.memcat, o->record.bytes);
+        return;
+
     case LUA_TBUFFER:
         return dumpbuffer(f, gco2buf(o));
 
@@ -1126,6 +1142,19 @@ static void enumobj(EnumContext* ctx, GCObject* o)
 
     case LUA_TVECTOR:
         return enumnode(ctx, o, sizeof(LuauVector), NULL);
+
+    case LUA_TRECORD:
+        enumnode(ctx, o, o->record.bytes, NULL);
+        if (o->record.schema)
+        {
+            enumedge(ctx, o, obj2gco(o->record.schema), "schema");
+        }
+        else
+        {
+            for (unsigned i = 0; i < o->record.fields; ++i)
+                enumedge(ctx, o, obj2gco(o->record.field[i].name), "field");
+        }
+        return;
 
     case LUA_TBUFFER:
         return enumbuffer(ctx, gco2buf(o));

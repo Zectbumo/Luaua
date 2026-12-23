@@ -3,6 +3,7 @@
 #include "lclass.h"
 #include "lvm.h"
 
+#include "lrecord.h"
 #include "lstate.h"
 #include "ltable.h"
 #include "lfunc.h"
@@ -559,6 +560,16 @@ reentry:
                 }
                 else
                 {
+                    if (ttisrecord(rb))
+                    {
+                        VM_PROTECT_PC();
+                        int slot = luaRecord_slot(L, rb, tsvalue(kv), LUAU_INSN_C(insn));
+                        if (slot != LUAU_INSN_C(insn))
+                            VM_PATCH_C(pc - 2, slot);
+                        luaRecord_read(L, ra, rb, slot);
+                        VM_NEXT();
+                    }
+
                     // fast-path: registered direct field handler
                     if (ttisuserdata(rb))
                     {
@@ -734,6 +745,16 @@ reentry:
                 }
                 else
                 {
+                    if (ttisrecord(rb))
+                    {
+                        VM_PROTECT_PC();
+                        int slot = luaRecord_slot(L, rb, tsvalue(kv), LUAU_INSN_C(insn));
+                        if (slot != LUAU_INSN_C(insn))
+                            VM_PATCH_C(pc - 2, slot);
+                        luaRecord_write(L, rb, slot, ra);
+                        VM_NEXT();
+                    }
+
                     // fast-path: user data with C __newindex TM
                     const TValue* fn = 0;
                     if (ttisuserdata(rb) && (fn = fasttm(L, uvalue(rb)->metatable, TM_NEWINDEX)) && ttisfunction(fn) && clvalue(fn)->isC)
@@ -785,6 +806,12 @@ reentry:
                     }
 
                     // fall through to slow path
+                }
+                else if (ttisrecord(rb) && ttisnumber(rc))
+                {
+                    VM_PROTECT_PC();
+                    luaRecord_index(L, ra, rb, nvalue(rc));
+                    VM_NEXT();
                 }
 
                 // slow-path: handles out of bounds array lookups, non-integer numeric keys, non-array table lookup, __index MT calls
@@ -1378,6 +1405,11 @@ reentry:
                         VM_ASSERT_PC(pc);
                         VM_NEXT();
 
+                    case LUA_TRECORD:
+                        pc += recordequal(ra, rb) ? LUAU_INSN_D(insn) : 1;
+                        VM_ASSERT_PC(pc);
+                        VM_NEXT();
+
                     case LUA_TLIGHTUSERDATA:
                         pc += (pvalue(ra) == pvalue(rb) && lightuserdatatag(ra) == lightuserdatatag(rb)) ? LUAU_INSN_D(insn) : 1;
                         VM_ASSERT_PC(pc);
@@ -1503,6 +1535,11 @@ reentry:
 
                     case LUA_TBOOLEAN:
                         pc += bvalue(ra) != bvalue(rb) ? LUAU_INSN_D(insn) : 1;
+                        VM_ASSERT_PC(pc);
+                        VM_NEXT();
+
+                    case LUA_TRECORD:
+                        pc += recordequal(ra, rb) ? 1 : LUAU_INSN_D(insn);
                         VM_ASSERT_PC(pc);
                         VM_NEXT();
 

@@ -563,6 +563,8 @@ int lua_objlen(lua_State* L, int idx)
         return tsvalue(o)->len;
     case LUA_TUSERDATA:
         return uvalue(o)->len;
+    case LUA_TRECORD:
+        return o->extra[0] == -1 ? int(recordvalue(o)->count) : 0;
     case LUA_TBUFFER:
         return bufvalue(o)->len;
     case LUA_TTABLE:
@@ -649,6 +651,10 @@ const void* lua_topointer(lua_State* L, int idx)
     StkId o = index2addr(L, idx);
     switch (ttype(o))
     {
+    case LUA_TRECORD:
+        if (o->extra[0] >= 0)
+            return recordvalue(o)->data + unsigned(o->extra[0]) * recordvalue(o)->stride;
+        return gcvalue(o);
     case LUA_TUSERDATA:
         return uvalue(o)->data;
     case LUA_TLIGHTUSERDATA:

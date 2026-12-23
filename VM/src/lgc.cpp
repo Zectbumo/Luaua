@@ -298,6 +298,18 @@ static void reallymarkobject(global_State* g, GCObject* o)
         gray2black(o); // vectors are never gray
         return;
     }
+    case LUA_TRECORD:
+        gray2black(o);
+        if (o->record.schema)
+        {
+            markobject(g, o->record.schema);
+        }
+        else
+        {
+            for (unsigned i = 0; i < o->record.fields; ++i)
+                markobject(g, o->record.field[i].name);
+        }
+        return;
     case LUA_TBUFFER:
     {
         gray2black(o); // buffers are never gray
@@ -807,6 +819,9 @@ static void freeobj(lua_State* L, GCObject* o, lua_Page* page)
         break;
     case LUA_TVECTOR:
         luaM_freevector(L, gco2vec(o), page);
+        break;
+    case LUA_TRECORD:
+        luaM_freegco(L, &o->record, o->record.bytes, o->record.memcat, page);
         break;
     case LUA_TBUFFER:
         luaB_freebuffer(L, gco2buf(o), page);

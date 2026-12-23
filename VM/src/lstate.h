@@ -358,6 +358,7 @@ union GCObject
     struct Proto p;
     struct UpVal uv;
     struct lua_State th; // thread
+    struct LuauRecord record;
     struct LuauBuffer buf;
     struct LuauClass lclass;
     struct LuauObject lobject;
