@@ -11,7 +11,42 @@ local fields = {
 local Entity = record.define(fields)
 fields[1][0] = "renamed"
 rejects(function() Entity.create = nil end)
+-- Reflect the factory before allocating rows. Mutating the definition above
+-- must not change the schema used by either the script or embedding host.
+assert(record.sizeof(Entity) == 32 and record.alignof(Entity) == 16)
+local layout = record.fields(Entity)
+assert(#layout == 4 and table.isfrozen(layout))
+local names = {"position", "health", "velocity", "id"}
+local types = {"vec3f", "f32", "vec3f", "u32"}
+local offsets = {0, 12, 16, 28}
+for i, field in layout do
+  assert(table.isfrozen(field) and field.name == names[i] and field.type == types[i])
+  assert(field.offset == offsets[i] and record.offsetof(Entity, field.name) == field.offset)
+  assert(field.size == (if i%2 == 0 then 12 else 4))
+  assert(field.align == (if i%2 == 0 then 16 else 4))
+end
+rejects(function() layout[0].name = "other" end)
+rejects(function() layout[1] = layout[0] end)
+rejects(function() record.offsetof(Entity, "renamed") end)
+rejects(function() record.offsetof(Entity, "id\0suffix") end)
+rejects(function() record.offsetof(Entity, 0) end)
+rejects(function() record.fields({create = function() error("unexpected call") end}) end)
+local touched = false
+rejects(function()
+  record.sizeof(setmetatable({}, {__index = function() touched = true return Entity.create end}))
+end)
+assert(not touched)
+local Pad = record.define({{"tag", "u8"}, {"indices", "vec2u"}, {"tail", "u16"}})
+assert(record.alignof(Pad) == 8 and record.sizeof(Pad) == 24)
+assert(record.offsetof(Pad, "indices") == 8 and record.offsetof(Pad, "tail") == 16)
+local desc = record.fields(Pad)
+assert(desc[1].type == "vec2u" and desc[1].size == 8 and desc[1].align == 8)
+assert(record.alignof(record.define({{"flag", "bool"}})) == 1)
+collectgarbage("collect")
+assert(desc[2].name == "tail" and record.fields(Entity)[1].name == "health")
 local a = Entity.create(10000)
+rejects(function() record.sizeof(a) end)
+rejects(function() record.alignof(a[0]) end)
 assert(#a == 10000 and #Entity.create(0) == 0)
 assert(a[0].position == vector.zero and a[0].health == 0)
 local function heal(e)

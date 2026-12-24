@@ -217,9 +217,87 @@ static int define(lua_State* L)
     return 1;
 }
 
+// Resolve the original factory closure without invoking user code. Keep its
+// schema rooted on the stack while building the reflection result.
+static const LuauRecord* checkfactory(lua_State* L)
+{
+    luaL_checktype(L, 1, LUA_TTABLE);
+    lua_rawgetfield(L, 1, "create");
+    if (lua_tocfunction(L, -1) != create || !lua_getupvalue(L, -1, 1))
+        luaL_argerror(L, 1, "expected a record factory");
+    const TValue* schema = luaA_toobject(L, -1);
+    if (!ttisrecord(schema) || schema->extra[0] != -2)
+        luaL_argerror(L, 1, "invalid record schema");
+    return recordvalue(schema);
+}
+
+static int recordsize(lua_State* L)
+{
+    const LuauRecord* schema = checkfactory(L);
+    lua_pushinteger(L, schema->stride);
+    return 1;
+}
+
+static int recordalign(lua_State* L)
+{
+    const LuauRecord* schema = checkfactory(L);
+    // Keep the array header unchanged. At most 64 descriptors are inspected.
+    unsigned alignment = 1;
+    for (unsigned i = 0; i < schema->fields; ++i)
+    {
+        unsigned a = Luau::getRecordFormat(schema->field[i].type).alignment;
+        if (a > alignment)
+            alignment = a;
+    }
+    lua_pushinteger(L, alignment);
+    return 1;
+}
+
+static int recordoffset(lua_State* L)
+{
+    luaL_checktype(L, 2, LUA_TSTRING);
+    const LuauRecord* schema = checkfactory(L);
+    int index = luaRecord_find(L, schema, tsvalue(luaA_toobject(L, 2)));
+    lua_pushinteger(L, schema->field[index].offset);
+    return 1;
+}
+
+static int recordfields(lua_State* L)
+{
+    const LuauRecord* schema = checkfactory(L);
+    lua_createtable(L, schema->fields, 0);
+    for (unsigned i = 0; i < schema->fields; ++i)
+    {
+        const RecordField& field = schema->field[i];
+        const Luau::RecordFormat& format = Luau::getRecordFormat(field.type);
+        lua_createtable(L, 0, 5);
+        lua_pushstring(L, getstr(field.name));
+        lua_setfield(L, -2, "name");
+        lua_pushstring(L, format.name);
+        lua_setfield(L, -2, "type");
+        lua_pushinteger(L, field.offset);
+        lua_setfield(L, -2, "offset");
+        lua_pushinteger(L, format.size);
+        lua_setfield(L, -2, "size");
+        lua_pushinteger(L, format.alignment);
+        lua_setfield(L, -2, "align");
+        lua_setreadonly(L, -1, true);
+        lua_rawseti(L, -2, int(i) + kRecordBase);
+    }
+    lua_setreadonly(L, -1, true);
+    return 1;
+}
+
 int luaopen_record(lua_State* L)
 {
-    static const luaL_Reg lib[] = {{"define", define}, {NULL, NULL}};
+    static const luaL_Reg lib[] = {
+        {"define", define},
+        {"sizeof", recordsize},
+        {"alignof", recordalign},
+        {"offsetof", recordoffset},
+        {"fields", recordfields},
+        {NULL, NULL},
+    };
     luaL_register(L, LUA_RECORDLIBNAME, lib);
     return 1;
 }

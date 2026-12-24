@@ -54,6 +54,32 @@ The conformance case enables records for its own scope. It checks the script and
 
 Integer storage rejects fractions and overflow. The array starts on a 16-byte boundary. Each field starts at the next aligned offset in declaration order. Round the stride up to the largest field alignment. The example uses offsets 0, 12, 16 and 28 with stride 32. Storage uses host byte order. Verify the consumer's alignment and format rules before sharing bytes.
 
+## Record reflection
+
+Pass the factory returned by `record.define` to inspect the layout before allocating an array. All measurements are in bytes. For the `Particle` factory above, the following checks hold.
+
+```luau
+assert(record.sizeof(Particle) == 32)
+assert(record.alignof(Particle) == 16)
+assert(record.offsetof(Particle, "velocity") == 16)
+
+local fields = record.fields(Particle)
+for i, field in fields do
+  print(i, field.name, field.type, field.offset, field.size, field.align)
+end
+```
+
+| Index | Name | Type | Offset | Size | Alignment |
+| ---: | --- | --- | ---: | ---: | ---: |
+| 0 | position | vec3f | 0 | 12 | 16 |
+| 1 | health | f32 | 12 | 4 | 4 |
+| 2 | velocity | vec3f | 16 | 12 | 16 |
+| 3 | id | u32 | 28 | 4 | 4 |
+
+`record.sizeof` returns one row's stride, including tail padding. `record.alignof` returns the largest field alignment. `record.offsetof` requires an exact, case-sensitive field name and raises an error for unknown names.
+
+`record.fields` returns a fresh frozen list of frozen descriptors in declaration order, starting at index zero. Each field's `size` excludes padding. Cache this list when reusing it. The VM reads the immutable schema captured by the factory. Reflection accepts factories only and exposes no payload addresses.
+
 ## Vector fields
 
 The suffixes `f`, `i` and `u` select f32, i32 and u32 lanes. A vector counts as one field, including on a three-lane build. The VM inserts alignment gaps and tail padding. A scalar can immediately follow any three-lane field at byte 12.

@@ -485,6 +485,12 @@ std::string getBuiltinDefinitionSource()
         result += R"BUILTIN_SRC(
 declare record: {
     define: (fields: {{string}}) -> { read create: (count: number) -> { read [number]: any } },
+    sizeof: (factory: { read create: (count: number) -> { read [number]: any } }) -> number,
+    alignof: (factory: { read create: (count: number) -> { read [number]: any } }) -> number,
+    offsetof: (factory: { read create: (count: number) -> { read [number]: any } }, name: string) -> number,
+    fields: (factory: { read create: (count: number) -> { read [number]: any } }) -> {
+        read [number]: { read name: string, read type: string, read offset: number, read size: number, read align: number }
+    },
 }
 )BUILTIN_SRC";
     return result;
