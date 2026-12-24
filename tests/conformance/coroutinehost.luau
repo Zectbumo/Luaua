@@ -22,8 +22,9 @@ do
     local s, r1, r2 = hostresume(co)
     assert(s)
     assert(r1 == 123 and r2 == "yay")
-    assert(finalized[1] == "second")
-    assert(finalized[2] == "first")
+    assert(#finalized == 2)
+    assert(finalized[0] == "second")
+    assert(finalized[1] == "first")
 end
 
 do
